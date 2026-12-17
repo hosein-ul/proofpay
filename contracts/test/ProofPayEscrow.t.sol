@@ -40,7 +40,6 @@ contract ProofPayEscrowTest is Test {
         usdc.approve(address(escrow), type(uint256).max);
     }
 
-    // ------------------------------------------------------------ helpers
     function _create(uint64 deadline) internal {
         vm.prank(payer);
         escrow.createTask(ID, worker, AMOUNT, deadline, keccak256(bytes(URL)), keccak256(bytes(CONDS)), keccak256(bytes(PARAMS)), keccak256(bytes(DATA)));
@@ -75,7 +74,6 @@ contract ProofPayEscrowTest is Test {
         return _sign(_att(worker, uint64(block.timestamp)), attestorKey);
     }
 
-    // ------------------------------------------------------------ happy path
     function test_happyPath_settlesToBeneficiary() public {
         _funded();
         assertEq(usdc.balanceOf(address(escrow)), AMOUNT);
@@ -84,7 +82,7 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, _good());
         assertEq(usdc.balanceOf(worker), AMOUNT);
         assertEq(usdc.balanceOf(address(escrow)), 0);
-        (, , , , , , ProofPayEscrow.State st, , , , ) = escrow.tasks(ID);
+        (, , , , , , ProofPayEscrow.State st, , , , , ) = escrow.tasks(ID);
         assertEq(uint8(st), uint8(ProofPayEscrow.State.Settled));
     }
 
@@ -96,12 +94,10 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(other), 0);
     }
 
-    // ------------------------------------------------------------ replay
     function test_replay_secondTaskRejected() public {
         _funded();
         Attestation memory a = _good();
         escrow.settle(ID, a);
-        // Same proof against a second, identically-bound task must not pay again.
         bytes32 id2 = keccak256("tsk_2");
         vm.prank(payer);
         escrow.createTask(id2, worker, AMOUNT, uint64(block.timestamp + 7 days), keccak256(bytes(URL)), keccak256(bytes(CONDS)), keccak256(bytes(PARAMS)), keccak256(bytes(DATA)));
@@ -119,7 +115,6 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, a);
     }
 
-    // ------------------------------------------------------------ binding
     function test_wrongRecipient_reverts() public {
         _funded();
         Attestation memory a = _sign(_att(other, uint64(block.timestamp)), attestorKey);
@@ -163,7 +158,6 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, a);
     }
 
-    // ------------------------------------------------------------ signature
     function test_unregisteredAttestor_reverts() public {
         _funded();
         Attestation memory a = _sign(_att(worker, uint64(block.timestamp)), rogueKey);
@@ -174,7 +168,7 @@ contract ProofPayEscrowTest is Test {
     function test_tamperedAfterSigning_reverts() public {
         _funded();
         Attestation memory a = _good();
-        a.data = DATA; // unchanged data, but tamper with the signed header instead
+        a.data = DATA;
         a.request.header = "x-tampered: 1";
         vm.expectRevert(bytes("attestor not registered"));
         escrow.settle(ID, a);
@@ -187,7 +181,6 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, a);
     }
 
-    // ------------------------------------------------------------ time
     function test_afterDeadline_settleReverts() public {
         uint64 dl = _funded();
         vm.warp(dl + 1);
@@ -218,7 +211,6 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(worker), AMOUNT);
     }
 
-    // ------------------------------------------------------------ refund
     function test_refund_afterDeadline() public {
         uint64 dl = _funded();
         vm.warp(dl + 1);
@@ -252,7 +244,6 @@ contract ProofPayEscrowTest is Test {
         escrow.refund(ID);
     }
 
-    // ------------------------------------------------------------ dispute
     function test_dispute_resolveRelease() public {
         _funded();
         vm.prank(worker);
@@ -271,13 +262,31 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(payer), 100_000e6);
     }
 
-    function test_dispute_blocksSettle() public {
+    function test_dispute_stillAllowsValidProofBeforeDeadline() public {
         _funded();
         vm.prank(payer);
         escrow.dispute(ID);
-        Attestation memory a = _good();
-        vm.expectRevert(abi.encodeWithSelector(ProofPayEscrow.BadState.selector, ProofPayEscrow.State.Disputed));
-        escrow.settle(ID, a);
+        escrow.settle(ID, _good());
+        assertEq(usdc.balanceOf(worker), AMOUNT);
+        assertEq(usdc.balanceOf(address(escrow)), 0);
+    }
+
+    function test_verifierSnapshot_blocksMidFlightVerifierSwap() public {
+        _funded();
+        SignatureVerifier maliciousVerifier = new SignatureVerifier(vm.addr(rogueKey));
+        vm.prank(admin);
+        escrow.setVerifier(IPrimusZKTLS(address(maliciousVerifier)));
+        escrow.settle(ID, _good());
+        assertEq(usdc.balanceOf(worker), AMOUNT);
+    }
+
+    function test_ownable2Step_requiresAcceptance() public {
+        vm.prank(admin);
+        escrow.transferOwnership(other);
+        assertEq(escrow.owner(), admin);
+        vm.prank(other);
+        escrow.acceptOwnership();
+        assertEq(escrow.owner(), other);
     }
 
     function test_dispute_strangerReverts() public {
@@ -296,10 +305,8 @@ contract ProofPayEscrowTest is Test {
         escrow.resolve(ID, false);
     }
 
-    // ------------------------------------------------------------ audit-driven additions
     uint256 constant SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
 
-    /// An ECDSA signature re-encoded with s' = n - s (and flipped v) is also valid. It must not defeat replay protection.
     function test_malleatedSignature_cannotReplay() public {
         _funded();
         Attestation memory a = _good();
@@ -319,22 +326,35 @@ contract ProofPayEscrowTest is Test {
         Attestation memory b = _att(worker, a.timestamp);
         b.signatures = new bytes[](1);
         b.signatures[0] = abi.encodePacked(r, bytes32(SECP_N - uint256(s)), uint8(v == 27 ? 28 : 27));
-        // The mock verifier accepts the malleated signature (it is a valid one), so only the content-based replay key stops it.
         verifier.verifyAttestation(b);
         vm.expectRevert(ProofPayEscrow.Replayed.selector);
         escrow.settle(id2, b);
     }
 
-    function test_splitStale_afterArbiterTimeout() public {
+    function test_splitStale_pullPaymentAndClaim() public {
         _funded();
         vm.prank(payer);
         escrow.dispute(ID);
         vm.expectRevert(ProofPayEscrow.ArbiterStillHasTime.selector);
         escrow.splitStale(ID);
+
         vm.warp(block.timestamp + 30 days);
         escrow.splitStale(ID);
+        assertEq(escrow.claimable(worker), AMOUNT / 2);
+        assertEq(escrow.claimable(payer), AMOUNT - (AMOUNT / 2));
+
+        vm.prank(worker);
+        escrow.claim();
         assertEq(usdc.balanceOf(worker), AMOUNT / 2);
+        assertEq(escrow.claimable(worker), 0);
+
+        vm.prank(payer);
+        escrow.claim();
         assertEq(usdc.balanceOf(address(escrow)), 0);
+
+        vm.prank(other);
+        vm.expectRevert(ProofPayEscrow.NothingToClaim.selector);
+        escrow.claim();
     }
 
     function test_splitStale_notIfArbiterResolvedFirst() public {
@@ -359,7 +379,6 @@ contract ProofPayEscrowTest is Test {
         vm.stopPrank();
     }
 
-    // ------------------------------------------------------------ access control and setup
     function test_fund_onlyPayer_andOnlyOnce() public {
         _create(uint64(block.timestamp + 1 days));
         vm.prank(other);
@@ -401,11 +420,10 @@ contract ProofPayEscrowTest is Test {
         escrow.pause();
         vm.warp(dl + 1);
         vm.prank(payer);
-        escrow.refund(ID); // an exit stays open: pausing can never trap funds
+        escrow.refund(ID);
         assertEq(usdc.balanceOf(payer), 100_000e6);
     }
 
-    // ------------------------------------------------------------ fuzz
     function testFuzz_escrowBalanceMatchesOpenTasks(uint128 amount) public {
         amount = uint128(bound(amount, 1, 100_000e6));
         vm.prank(payer);
