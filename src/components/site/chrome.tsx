@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/mark";
+import { ThemeToggle } from "@/components/site/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { BETA_LABEL, PRIMUS_DOCS, PRODUCT_NAME } from "@/lib/config";
 
@@ -23,6 +24,7 @@ export function SiteHeader() {
           ))}
         </nav>
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           <Button variant="secondary" size="sm" asChild className="hidden sm:inline-flex"><Link href="/app">Launch App</Link></Button>
           <Button variant="primary" size="sm" asChild><Link href="/request-access">Early access</Link></Button>
         </div>
@@ -44,7 +46,7 @@ export function SiteFooter() {
         <div className="grid content-start gap-3">
           <Logo />
           <p className="max-w-[260px] text-[13.5px] text-text-2">Pay when it’s proven. Escrow that releases funds when a Primus zkTLS proof says so.</p>
-          <p className="text-[12.5px] text-text-3">{BETA_LABEL} · Native Circle USDC on Base Mainnet &amp; Base Sepolia.</p>
+          <p className="text-[12.5px] text-text-3">{BETA_LABEL} · Base Mainnet &amp; Base Sepolia · Native Circle USDC.</p>
         </div>
         {cols.map(([t, ls]) => (
           <nav key={t} aria-label={t} className="grid content-start gap-2 text-[13.5px]">
