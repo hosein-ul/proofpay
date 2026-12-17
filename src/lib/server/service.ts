@@ -41,6 +41,7 @@ const iso = (ms = Date.now()) => new Date(ms).toISOString();
 
 type Actor = { role: Role; name: string };
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+/** One lock for every state-changing transaction (and the demo reseed). Keeps balances and transitions strictly ordered across serverless instances. */
 const WRITE_LOCK = 746101;
 
 async function mutate<T>(id: string, fn: (tx: Tx, task: Task) => Promise<T>): Promise<T> {
@@ -101,6 +102,8 @@ async function need(id: string): Promise<Task> {
   return t;
 }
 
+/* ───────────────────────── commands ───────────────────────── */
+
 export interface CreateTaskInput {
   title: string;
   workerId: string;
@@ -116,6 +119,7 @@ export async function createTask(input: CreateTaskInput, actor: Actor = { role: 
   if (!worker) throw new DomainError("bad_request", "Unknown worker.", 400);
   if (new Date(input.deadline).getTime() <= Date.now()) throw new DomainError("bad_request", "The deadline must be in the future.", 400);
   const mode = await getMode();
+  // Cryptographically random 96-bit ID prevents on-chain taskId squatting (audit fix C4).
   const id = `tsk_${crypto.randomBytes(12).toString("hex")}`;
   const now = iso();
   const row = {
@@ -187,6 +191,7 @@ export interface SubmitProofResult {
   settled: boolean;
 }
 
+/** Worker submits a proof. We verify it and, if it passes, settle: Proving → Verified → Settled. */
 export async function submitProof(
   id: string,
   evidence: Evidence,
@@ -205,6 +210,7 @@ export async function submitProof(
   const req = await provider.createRequest(t0, worker);
   const att = await provider.submit(req, t0, evidence);
 
+  // In Live mode, verify the on-chain settle() receipt BEFORE mutating state if txHash was supplied.
   let verifiedLive: Awaited<ReturnType<typeof verifyEscrowReceipt>> | null = null;
   if (t0.mode === "live" && onChain?.txHash) {
     verifiedLive = await verifyEscrowReceipt({
@@ -366,6 +372,16 @@ export async function resolveTask(
       taskId: id,
       expectedEvent: "TaskResolved",
     });
+    if (typeof verified.resolvedReleased === "boolean") {
+      const expectedReleased = outcome === "release";
+      if (verified.resolvedReleased !== expectedReleased) {
+        throw new DomainError(
+          "bad_request",
+          `On-chain TaskResolved event recorded ${verified.resolvedReleased ? "release" : "refund"}, which does not match requested outcome "${outcome}".`,
+          400,
+        );
+      }
+    }
     txHash = verified.txHash;
     chainSuffix = ` on ${verified.chainName} (block #${verified.blockNumber.toString()})`;
   } else {
@@ -383,6 +399,8 @@ export async function resolveTask(
     return t;
   });
 }
+
+/* ───────────── idempotency + rate limiting (settlement actions) ───────────── */
 
 export async function withIdempotency<T>(key: string | null, route: string, fn: () => Promise<{ status: number; body: T }>): Promise<{ status: number; body: T; replayed: boolean }> {
   if (!key) {

@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { Address } from "viem";
 import { PlateStack } from "@/components/brand/plate-stack";
 import { Button } from "@/components/ui/button";
 import { Chip, SimTag } from "@/components/ui/chips";
@@ -16,13 +15,14 @@ import { Field, Input, NumberInput, RadioCards, Segmented, Select } from "@/comp
 import { Identicon } from "@/components/ui/identicon";
 import { BrandMark, MarksCaption, TokenIcon, TokenOnChain } from "@/components/ui/marks";
 import { Tip } from "@/components/ui/overlay";
+import { isAddress, type Address } from "viem";
 import { createAndFundTaskOnChain } from "@/lib/client/wallet";
 import { conditionHashOf, conditionText, taskOnChainHashes } from "@/lib/domain/condition";
+import { useApp } from "./context";
 import { OP_LABEL, type Condition, type Op, type Worker } from "@/lib/domain/types";
 import { formatUsdc } from "@/lib/format";
 import { SOURCES, TEMPLATE_IDEAS } from "@/lib/sources";
 import { cn } from "@/lib/utils";
-import { useApp } from "./context";
 import { markOnboarding } from "./onboarding";
 import { TrustModel } from "./trust-model";
 
@@ -43,6 +43,7 @@ const STEPS = [
 interface Draft {
   step: number;
   workerId: string;
+  beneficiaryAddress: string;
   sourceId: string;
   metricKey: string;
   op: Op;
@@ -57,12 +58,11 @@ interface Draft {
 const KEY = "pp-builder-draft";
 const toLocal = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 const daysFromNow = (n: number) => toLocal(new Date(Date.now() + n * 86_400_000));
-const empty = (): Draft => ({ step: 0, workerId: "", sourceId: "", metricKey: "", op: ">=", threshold: "", amount: "", title: "", titleTouched: false, days: 7, deadline: daysFromNow(7), refund: "auto" });
+const empty = (): Draft => ({ step: 0, workerId: "", beneficiaryAddress: "", sourceId: "", metricKey: "", op: ">=", threshold: "", amount: "", title: "", titleTouched: false, days: 7, deadline: daysFromNow(7), refund: "auto" });
 
 export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
   const router = useRouter();
   const { mode, chainKey, walletAddress, authenticatedAddress, connectAndSignIn } = useApp();
-  const chainName = chainKey === "base" ? "Base Mainnet" : "Base Sepolia";
   const [d, setD] = useState<Draft>(empty);
   const [touched, setTouched] = useState<Record<number, boolean>>({});
   const [saved, setSaved] = useState<"idle" | "saved">("idle");
@@ -104,7 +104,7 @@ export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
   }, [source, metric, d.threshold, d.op, worker]);
 
   const errors = {
-    0: !d.workerId ? "Choose who will do the work and get paid." : "",
+    0: !d.workerId ? "Choose who will do the work and get paid." : mode === "live" && !isAddress(d.beneficiaryAddress.trim()) ? "Enter a valid worker-controlled 0x wallet address for Live USDC payout." : "",
     1: !d.sourceId || !d.metricKey ? "Pick a data source and the number it reports." : "",
     2: d.threshold === "" ? "Enter the threshold the number must reach." : "",
     3: d.amount === "" || d.amount <= 0 ? "Enter an amount above zero." : d.amount > 1_000_000 ? "Maximum 1,000,000 USDC per escrow task." : new Date(d.deadline).getTime() < Date.now() + 3_600_000 ? "Set a deadline at least an hour from now." : d.title.trim().length < 3 ? "Give the task a short title." : "",
@@ -136,7 +136,7 @@ export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
             chainKey,
             account,
             taskIdBytes32: hashes.taskIdBytes32,
-            beneficiary: worker.address as Address,
+            beneficiary: (d.beneficiaryAddress.trim() || worker.address) as Address,
             amountAtomic: BigInt(j.task.amount),
             deadlineSec: BigInt(Math.floor(Date.parse(j.task.deadline) / 1000)),
             urlHash: hashes.urlHash,
@@ -188,25 +188,20 @@ export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
         <div className="grid gap-1.5">
           <h2 className="text-[24px] font-semibold tracking-[-0.03em] [font-variation-settings:'wdth'_114]">Escrow funded</h2>
           <p className="text-[14.5px] text-text-2">
-            {formatUsdc(Math.round(Number(d.amount) * 1e6))} USDC is locked for {worker?.name}.{" "}
-            {mode === "live"
-              ? `Locked on-chain in ProofPayEscrow on ${chainName}. ${worker?.name} can now submit a Primus zkTLS proof.`
-              : `In Simulation nothing real moved. ${worker?.name} can now generate a proof.`}
+            {formatUsdc(Math.round(Number(d.amount) * 1e6))} USDC is locked for {worker?.name}. {mode === "simulation" ? "In Simulation nothing real moved." : "Locked on-chain in ProofPayEscrow."} {worker?.name} can now generate a proof.
           </p>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="primary" asChild><Link href={`/app/tasks/${success.id}`}>Open the task</Link></Button>
           <Button variant="secondary" onClick={() => { setSuccess(null); setD(empty()); setTouched({}); }}>Create another</Button>
         </div>
-        {mode === "simulation" && (
-          <p className="text-[12.5px] text-text-3">Tip: switch the account menu to “Worker” to generate the proof yourself.</p>
-        )}
+        <p className="text-[12.5px] text-text-3">Tip: switch the account menu to “Worker” to generate the proof yourself.</p>
       </div>
     );
 
   const showErr = (s: number) => touched[s] && errors[s];
   const total = d.amount === "" ? 0 : Math.round(d.amount * 1e6);
-  const checks = reviewChecks({ d, worker, errors, mode });
+  const checks = reviewChecks({ d, worker, errors });
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
@@ -245,6 +240,21 @@ export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
                   </button>
                 );
               })}
+              {mode === "live" && (
+                <div className="sm:col-span-2 mt-2">
+                  <Field
+                    label="Worker payout wallet address (0x…)"
+                    hint="Required in Live mode so on-chain Circle USDC settles directly to a wallet the worker controls."
+                  >
+                    <Input
+                      value={d.beneficiaryAddress}
+                      onChange={(e) => set("beneficiaryAddress", e.target.value)}
+                      placeholder="0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+                      className="mono"
+                    />
+                  </Field>
+                </div>
+              )}
             </div>
           )}
 
@@ -313,11 +323,7 @@ export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
           {d.step === 3 && (
             <div className="grid gap-5">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  label="Amount"
-                  error={showErr(3) && d.amount === "" ? errors[3] : ""}
-                  hint={mode === "live" ? `Native Circle USDC on ${chainName}. 6 decimals.` : "Simulated USDC (6 decimals)."}
-                >
+                <Field label="Amount" error={showErr(3) && d.amount === "" ? errors[3] : ""} hint="Native Circle USDC on Base Mainnet & Base Sepolia (6 decimals).">
                   <div className="relative">
                     <NumberInput value={d.amount} onChange={(n) => set("amount", n)} unit="USDC" min={0} className="pl-11 text-[16px] font-medium" invalid={!!(showErr(3) && d.amount === "")} placeholder="2,500" />
                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"><TokenIcon id="USDC" size={22} /></span>
@@ -348,7 +354,6 @@ export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
                 <Line k="Pays"><span className="inline-flex items-center gap-2"><Identicon name={worker.name} hue={worker.hue} size={20} />{worker.name}</span></Line>
                 <Line k="Rule">{conditionText(condition)} <span className="text-text-3">· {source?.name}</span></Line>
                 <Line k="Amount"><span className="inline-flex items-center gap-2"><TokenOnChain size={20} /><span className="num font-semibold">{formatUsdc(total)} USDC</span></span></Line>
-                <Line k="Network">{mode === "live" ? `${chainName} (Native USDC)` : "Simulation (off-chain)"}</Line>
                 <Line k="Deadline">{new Date(d.deadline).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</Line>
                 <Line k="Refund">{d.refund === "auto" ? "Payer can refund in one step" : "Payer must approve"}</Line>
                 <Line k="Rule hash"><span className="mono text-[12px] text-text-2">{conditionHashOf(condition).slice(0, 18)}…</span></Line>
@@ -367,16 +372,12 @@ export function TaskBuilder({ workers }: { workers: WorkerLite[] }) {
               <div className="rounded-panel bg-raised p-4 shadow-rest">
                 <h3 className="text-[13.5px] font-semibold">Costs</h3>
                 <dl className="mt-2 grid gap-1.5 text-[13.5px]">
-                  <Line k="Protocol fee"><span className="num">0.00 USDC</span> <span className="text-text-3">(0% non-custodial escrow)</span></Line>
-                  <Line k="Network gas">
-                    {mode === "live" ? `Paid in ${chainName} ETH.` : <>Paid in Base Sepolia ETH. <span className="text-text-3">Simulated in Simulation.</span></>}
-                  </Line>
+                  <Line k="Protocol fee"><span className="num">0.00 USDC</span> <span className="text-text-3">(0% protocol fee)</span></Line>
+                  <Line k="Network gas">Paid in Base ETH (Mainnet or Sepolia). <span className="text-text-3">Zero gas in Simulation.</span></Line>
                 </dl>
               </div>
               <div>
-                <h3 className="mb-2 flex items-center gap-2 text-[13.5px] font-semibold">
-                  Trust Model {mode === "simulation" && <SimTag label="Simulation" />}
-                </h3>
+                <h3 className="mb-2 flex items-center gap-2 text-[13.5px] font-semibold">Trust Model <SimTag label="Simulation" /></h3>
                 <TrustModel compact />
               </div>
             </div>
@@ -452,12 +453,12 @@ function Sum({ ok, label, children }: { ok: boolean; label: string; children?: R
   );
 }
 
-function reviewChecks({ d, worker, errors, mode }: { d: Draft; worker?: WorkerLite; errors: Record<number, string>; mode: "simulation" | "live" }) {
+function reviewChecks({ d, worker, errors }: { d: Draft; worker?: WorkerLite; errors: Record<number, string> }) {
   const hours = (new Date(d.deadline).getTime() - Date.now()) / 3_600_000;
   return [
     { ok: hours >= 24, label: "Deadline leaves room.", detail: hours >= 24 ? "At least a day for the worker to prove." : "Less than a day. The worker may not have time." },
     { ok: !!worker && worker.proofs > 0 && worker.successRate >= 70, label: "Worker has a track record.", detail: worker ? (worker.proofs ? `${worker.proofs} proofs, ${worker.successRate.toFixed(0)}% verified.` : "No proofs yet. That is fine for a first task.") : "" },
-    { ok: d.amount !== "" && d.amount <= 1_000_000, label: mode === "live" ? "Amount is within the escrow cap." : "Amount is within the simulation cap.", detail: "Up to 1,000,000 USDC per escrow task." },
+    { ok: d.amount !== "" && d.amount <= 100000, label: "Amount is within standard escrow tier.", detail: "Up to 100,000 USDC per task recommended." },
     { ok: !errors[2], label: "The rule is checkable.", detail: "The source has a ready template, so a proof can be generated." },
   ];
 }

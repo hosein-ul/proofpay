@@ -184,6 +184,9 @@ function SidebarBody({ collapsed, counts, onToggle, hideToggle }: { collapsed: b
 function Topbar() {
   const {
     mode,
+    environment,
+    setEnvironment,
+    switchingEnv,
     role,
     setRole,
     chainKey,
@@ -241,44 +244,42 @@ function Topbar() {
       </button>
 
       <div className="ml-auto flex items-center gap-1.5">
-        <ModeBadge mode={mode} className="hidden sm:inline-flex" />
+        {/* Unified 3-way Environment Switcher: Simulation | Base Sepolia | Base Mainnet */}
+        <div
+          role="radiogroup"
+          aria-label="Environment"
+          className="hidden items-center rounded-full bg-sunk p-0.5 shadow-[0_0_0_1px_var(--line)_inset] md:inline-flex"
+        >
+          {([
+            ["simulation", "Simulation"],
+            ["base-sepolia", "Base Sepolia"],
+            ["base", "Base Mainnet"],
+          ] as const).map(([envId, label]) => {
+            const active = environment === envId;
+            return (
+              <button
+                key={envId}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={switchingEnv}
+                onClick={() => void setEnvironment(envId)}
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors duration-200",
+                  active
+                    ? envId === "simulation"
+                      ? "bg-raised text-text shadow-sm"
+                      : "bg-light text-on-light shadow-sm"
+                    : "text-text-2 hover:text-text",
+                )}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
 
-        <Menu>
-          <MenuTrigger asChild>
-            <button
-              className="hidden h-8 items-center gap-1.5 rounded-full bg-sunk px-2.5 text-[12px] font-medium text-text shadow-[0_0_0_1px_var(--line)_inset] transition-colors hover:bg-lift md:inline-flex"
-              aria-label="Switch network"
-            >
-              <ChainIcon id="base" size={14} testnet={activeChain.isTestnet} />
-              <span>{activeChain.name}</span>
-              <ChevronsUpDown className="size-3 text-text-3" />
-            </button>
-          </MenuTrigger>
-          <MenuContent align="end">
-            <MenuLabel>Settlement Network</MenuLabel>
-            {chainOptions.map((key) => {
-              const cfg = CHAINS[key];
-              return (
-                <MenuItem
-                  key={key}
-                  onSelect={() => setChainKey(key)}
-                  icon={chainKey === key ? <Check className="size-4 text-light-text" /> : <span className="size-4" />}
-                >
-                  <span className="grid">
-                    <span className="flex items-center gap-1.5">
-                      {cfg.name}
-                      <span className="rounded bg-sunk px-1 py-0.5 text-[10px] text-text-3">
-                        {cfg.isTestnet ? "Testnet" : "Mainnet"}
-                      </span>
-                    </span>
-                    <span className="text-[11px] text-text-3">Circle USDC · Chain ID {cfg.id}</span>
-                  </span>
-                </MenuItem>
-              );
-            })}
-          </MenuContent>
-        </Menu>
-
+        {/* Wallet Connect / Authenticated Pill */}
         {authenticatedAddress ? (
           <Button variant="secondary" size="sm" onClick={() => disconnectWallet()} className="hidden sm:inline-flex">
             <span className="size-2 rounded-full bg-ok" />
@@ -366,6 +367,7 @@ function Topbar() {
   );
 }
 
+/* ── global shortcuts: ⌘K handled by the palette; g+letter navigation, n, t, ? ── */
 function useShortcuts() {
   const router = useRouter();
   const { setShortcutsOpen, setPaletteOpen } = useApp();

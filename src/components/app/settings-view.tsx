@@ -65,10 +65,10 @@ export function SettingsView({ mode, liveConfigured, readiness, members, keys, w
       </nav>
 
       <div className="grid min-w-0 gap-6">
-        <Panel id="environment" title="Environment" desc="Simulation runs real signature checks with a local test attestor. Live uses Primus on Base Sepolia.">
+        <Panel id="environment" title="Environment" desc="Simulation runs synthetic proofs with zero gas. Live settles native Circle USDC on Base Mainnet or Base Sepolia.">
           <div className="flex flex-wrap items-center gap-3">
             <ModeBadge mode={mode} />
-            <Segmented aria-label="Mode" value={mode} onValueChange={(v) => setMode.mutate(v as Mode)} options={[{ value: "simulation", label: "Simulation" }, { value: "live", label: "Live (testnet)" }]} />
+            <Segmented aria-label="Mode" value={mode} onValueChange={(v) => setMode.mutate(v as Mode)} options={[{ value: "simulation", label: "Simulation" }, { value: "live", label: "Live (Base)" }]} />
           </div>
           <ul className="mt-4 grid gap-1.5 rounded-panel bg-sunk p-4 text-[13px]" aria-label="Live mode readiness">
             {readiness.map((r) => (
@@ -79,7 +79,7 @@ export function SettingsView({ mode, liveConfigured, readiness, members, keys, w
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-[12.5px] text-text-3">{liveConfigured ? "Live can be switched on." : "Switching to Live is blocked until the first four are set. Secrets stay on the server."} See the README, Live mode.</p>
+          <p className="mt-2 text-[12.5px] text-text-3">{liveConfigured ? "All Primus server secrets are configured." : "You can switch to Live (Base Mainnet / Base Sepolia) immediately; Primus keys are only required when submitting server-signed zkTLS proofs."} See the README, Live mode.</p>
           <div className="mt-4 flex items-center gap-3 border-t border-line pt-4">
             <Button variant="secondary" size="sm" loading={reset.isPending} onClick={() => reset.mutate()}>Reset demo data</Button>
             <span className="text-[12.5px] text-text-3">Restores the seeded workspace. Simulation only.</span>

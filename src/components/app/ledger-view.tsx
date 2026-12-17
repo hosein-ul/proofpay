@@ -109,7 +109,7 @@ export function LedgerView({ entries, titles }: { entries: LedgerEntry[]; titles
           </div>
         )}
       </section>
-      <p className="text-[12.5px] text-text-3">Amounts are mock USDC on Base Sepolia. Simulated transactions have no block explorer link.</p>
+      <p className="text-[12.5px] text-text-3">Live settlements use native Circle USDC on Base Mainnet and Base Sepolia. Simulated entries have no on-chain transaction hash.</p>
     </div>
   );
 }
