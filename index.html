@@ -168,10 +168,7 @@
       grid-template-columns: repeat(3, 1fr);
       gap: 12px;
     }
-    .metric {
-      padding: 14px 16px;
-      border-radius: 18px;
-    }
+    .metric { padding: 14px 16px; border-radius: 18px; }
     .metric strong { display: block; font-family: "Play", sans-serif; font-size: 20px; }
     .metric span { font-size: 12px; color: var(--text-3); }
     .stage-frame {
@@ -285,7 +282,7 @@
         <h1>Pay for <span>proven outcomes</span>, never promises.</h1>
         <p class="lead">Non-custodial Circle USDC escrow settled automatically by Primus zkTLS proofs. Funds unlock the instant cryptographic truth hits Base—without exposing private API payloads.</p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/hosein-ul/proofpay/pulls" target="_blank" rel="noreferrer">Inspect Production PR</a>
+          <a class="btn btn-primary" href="https://github.com/hosein-ul/proofpay/pull/1" target="_blank" rel="noreferrer">Inspect Production PR</a>
           <a class="btn btn-glass" href="#how">Explore Scrollytelling</a>
         </div>
         <div class="metrics">
@@ -296,7 +293,7 @@
       </div>
 
       <div class="glass stage-frame">
-        <img src="./images/hero-liquid-prism.jpg" alt="ProofPay Liquid Glass Prism" onerror="this.style.display='none'" />
+        <img src="./images/hero-liquid-torus.jpg" alt="ProofPay Liquid Glass Torus" onerror="this.style.display='none'" />
         <div class="stage-fallback">
           <span class="glass glass-pill" style="width:fit-content">PRIMUS zkTLS · BASE</span>
           <div class="glass" style="padding:14px 16px;border-radius:16px">
@@ -315,22 +312,22 @@
       </div>
       <div class="scrolly">
         <div class="steps" id="steps">
-          <article class="glass step active" data-stage="0" data-img="./images/hero-liquid-prism.jpg" data-tag="STAGE 01 · CONDITION HASH" data-line="keccak256(abi.encode(urlHash, condHash, paramsHash))">
+          <article class="glass step active" data-stage="0" data-img="./images/hero-liquid-torus.jpg" data-tag="STAGE 01 · CONDITION HASH" data-line="keccak256(abi.encode(urlHash, condHash, paramsHash))">
             <div class="step-num">01 / Define Rule</div>
             <h3>Hash the metric threshold on-chain</h3>
             <p>Collision-safe ABI-encoded condition hashes bind the HTTPS endpoint, JSON path, and worker address into the task before a single USDC moves.</p>
           </article>
-          <article class="glass step" data-stage="1" data-img="./images/stage-escrow-vault.jpg" data-tag="STAGE 02 · NATIVE USDC ESCROW" data-line="state: FUNDED · Circle USDC locked on Base">
+          <article class="glass step" data-stage="1" data-img="./images/stage-titanium-vault.jpg" data-tag="STAGE 02 · NATIVE USDC ESCROW" data-line="state: FUNDED · Circle USDC locked on Base">
             <div class="step-num">02 / Lock Native USDC</div>
             <h3>Non-custodial vault on Base Mainnet &amp; Sepolia</h3>
             <p>Payer approves and deposits canonical Circle USDC into ProofPayEscrow. The task snapshots its Primus verifier address at creation time.</p>
           </article>
-          <article class="glass step" data-stage="2" data-img="./images/stage-zktls-lens.jpg" data-tag="STAGE 03 · PRIMUS zkTLS" data-line="disclosure: threshold-only · raw payload private">
+          <article class="glass step" data-stage="2" data-img="./images/stage-zktls-aperture.jpg" data-tag="STAGE 03 · PRIMUS zkTLS" data-line="disclosure: threshold-only · raw payload private">
             <div class="step-num">03 / Prove Over zkTLS</div>
             <h3>Attest the threshold without leaking data</h3>
             <p>The worker queries the live HTTPS source through a registered Primus attestor. Only the boolean threshold result is verified on-chain.</p>
           </article>
-          <article class="glass step" data-stage="3" data-img="./images/stage-settlement-flow.jpg" data-tag="STAGE 04 · ATOMIC SETTLEMENT" data-line="settle() verified · USDC released immediately">
+          <article class="glass step" data-stage="3" data-img="./images/stage-liquid-wave.jpg" data-tag="STAGE 04 · ATOMIC SETTLEMENT" data-line="settle() verified · USDC released immediately">
             <div class="step-num">04 / Instant Settlement</div>
             <h3>Proof unlocks USDC—even against dispute front-running</h3>
             <p>Valid proofs settle even if a malicious payer calls dispute before the deadline, and stale splits use pull-payments to prevent blacklist DoS.</p>
@@ -339,7 +336,7 @@
 
         <div class="sticky-stage">
           <div class="glass stage-frame">
-            <img id="stageImg" src="./images/hero-liquid-prism.jpg" alt="Protocol stage render" onerror="this.style.display='none'" />
+            <img id="stageImg" src="./images/hero-liquid-torus.jpg" alt="Protocol stage render" onerror="this.style.display='none'" />
             <div class="stage-fallback">
               <span id="stageTag" class="glass glass-pill" style="width:fit-content">STAGE 01 · CONDITION HASH</span>
               <div class="glass" style="padding:14px 16px;border-radius:16px">
