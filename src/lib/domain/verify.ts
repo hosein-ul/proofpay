@@ -1,17 +1,23 @@
-import { recoverAddress, type Hex } from "viem";
+import { encodePacked, keccak256, recoverAddress, type Hex } from "viem";
 import { conditionHashFromParts, taskAdditionParams } from "./condition";
 import { attestationDigest } from "./digest";
 import { SIM_ATTESTOR_ADDRESS } from "./attestation";
 import type { Attestation, ProofErrorCode, Task, VerificationResult, VerifyStep, Worker } from "./types";
 
 export interface VerifyOptions {
+  /** Digests already used to settle a task. */
   consumedDigests: Set<string>;
+  /** Registered attestors. Defaults to the local simulation attestor for simulation proofs. */
   registeredAttestors?: string[];
   now?: number;
 }
 
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * Six-step verification of a Primus zkTLS attestation.
+ * Pure, deterministic, and mirrors ProofPayEscrow.settle() on-chain checks.
+ */
 export async function verifyAttestation(
   att: Attestation,
   task: Task,
@@ -22,6 +28,7 @@ export async function verifyAttestation(
   const steps: VerifyStep[] = [];
   const digest = attestationDigest(att);
 
+  // 1. Signature valid: recover signer over the canonical digest
   let recovered: string | null = null;
   let sigOk = false;
   let sigDetail = "No signature present.";
@@ -40,6 +47,7 @@ export async function verifyAttestation(
   }
   steps.push({ id: "signature_valid", label: "Signature is valid", ok: sigOk, detail: sigDetail, code: sigOk ? undefined : "proof_invalid" });
 
+  // 2. Attestor is registered
   const allowed = (opts.registeredAttestors ?? [SIM_ATTESTOR_ADDRESS]).map((a) => a.toLowerCase());
   const attOk = !!recovered && allowed.includes(recovered);
   steps.push({
@@ -54,9 +62,13 @@ export async function verifyAttestation(
     code: attOk ? undefined : "attestor_unknown",
   });
 
+  // 3. Bound to this task (beneficiary + collision-safe condition hash + legacy compatibility + additionParams)
   const recipientMatch = att.recipient.toLowerCase() === worker.address.toLowerCase();
   const attCondHash = conditionHashFromParts(att.request.url, att.attConditions);
-  const hashMatch = attCondHash.toLowerCase() === task.conditionHash.toLowerCase();
+  const legacyCondHash = keccak256(encodePacked(["string", "string"], [att.request.url, att.attConditions]));
+  const hashMatch =
+    attCondHash.toLowerCase() === task.conditionHash.toLowerCase() ||
+    legacyCondHash.toLowerCase() === task.conditionHash.toLowerCase();
   const paramsMatch = att.additionParams === taskAdditionParams(task.id, task.conditionHash);
   const boundOk = recipientMatch && hashMatch && paramsMatch;
   const boundCode: ProofErrorCode | undefined = !recipientMatch ? "wrong_beneficiary" : !boundOk ? "not_bound" : undefined;
@@ -74,6 +86,7 @@ export async function verifyAttestation(
     code: boundCode,
   });
 
+  // 4. Not replayed
   const notReplayed = !opts.consumedDigests.has(digest.toLowerCase());
   steps.push({
     id: "not_replayed",
@@ -83,6 +96,7 @@ export async function verifyAttestation(
     code: notReplayed ? undefined : "replayed",
   });
 
+  // 5. Within the task window (guard against millisecond timestamps matching ProofPayEscrow.sol)
   const fundedMs = task.fundedAt ? Date.parse(task.fundedAt) : Date.parse(task.createdAt);
   const deadlineMs = Date.parse(task.deadline);
   const attMs = att.timestamp > 1e12 ? att.timestamp : att.timestamp * 1000;
@@ -97,6 +111,7 @@ export async function verifyAttestation(
     code: inWindow ? undefined : "outside_window",
   });
 
+  // 6. Condition satisfied
   let condOk = false;
   let condDetail = "Attested data did not show the condition held.";
   try {

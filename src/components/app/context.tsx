@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { Address } from "viem";
 import { toast } from "sonner";
 import { CHAINS, DEFAULT_CHAIN_KEY, type SupportedChainKey } from "@/lib/chains";
@@ -8,9 +9,13 @@ import { connectWallet, signInWithWallet } from "@/lib/client/wallet";
 import type { Mode } from "@/lib/domain/types";
 
 export type RoleView = "payer" | "worker" | "auditor";
+export type AppEnvironment = "simulation" | "base-sepolia" | "base";
 
 interface AppCtx {
   mode: Mode;
+  environment: AppEnvironment;
+  setEnvironment: (env: AppEnvironment) => Promise<void>;
+  switchingEnv: boolean;
   role: RoleView;
   setRole: (r: RoleView) => void;
   chainKey: SupportedChainKey;
@@ -32,7 +37,10 @@ interface AppCtx {
 
 const Ctx = createContext<AppCtx | null>(null);
 
-export function AppProvider({ mode, children }: { mode: Mode; children: React.ReactNode }) {
+export function AppProvider({ mode: initialMode, children }: { mode: Mode; children: React.ReactNode }) {
+  const router = useRouter();
+  const [mode, setModeState] = useState<Mode>(initialMode);
+  const [switchingEnv, setSwitchingEnv] = useState(false);
   const [role, setRoleState] = useState<RoleView>("payer");
   const [chainKey, setChainKeyState] = useState<SupportedChainKey>(DEFAULT_CHAIN_KEY);
   const [walletAddress, setWalletAddress] = useState<Address | null>(null);
@@ -42,6 +50,10 @@ export function AppProvider({ mode, children }: { mode: Mode; children: React.Re
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    setModeState(initialMode);
+  }, [initialMode]);
 
   useEffect(() => {
     try {
@@ -79,6 +91,52 @@ export function AppProvider({ mode, children }: { mode: Mode; children: React.Re
     });
   }, []);
 
+  const setEnvironment = useCallback(
+    async (env: AppEnvironment) => {
+      const nextMode: Mode = env === "simulation" ? "simulation" : "live";
+      setSwitchingEnv(true);
+      try {
+        if (env !== "simulation") {
+          setChainKeyState(env);
+          try {
+            localStorage.setItem("pp-chain", env);
+          } catch {}
+        }
+        if (nextMode !== mode) {
+          const res = await fetch("/api/mode", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ mode: nextMode }),
+          });
+          if (!res.ok) {
+            const j = await res.json().catch(() => ({}));
+            throw new Error(j.error?.message ?? "Could not switch environment.");
+          }
+          setModeState(nextMode);
+          router.refresh();
+        }
+        toast.success(
+          env === "simulation"
+            ? "Switched to Simulation Sandbox"
+            : `Switched to ${CHAINS[env].name} (Live)`,
+          {
+            description:
+              env === "simulation"
+                ? "Synthetic proofs with zero gas or real funds."
+                : `Canonical Circle USDC · Chain ID ${CHAINS[env].id}`,
+          },
+        );
+      } catch (err) {
+        toast.error("Environment switch failed", {
+          description: err instanceof Error ? err.message : "Could not change mode.",
+        });
+      } finally {
+        setSwitchingEnv(false);
+      }
+    },
+    [mode, router],
+  );
+
   const connectAndSignIn = useCallback(
     async (targetChain?: SupportedChainKey): Promise<Address | null> => {
       const target = targetChain ?? chainKey;
@@ -114,9 +172,14 @@ export function AppProvider({ mode, children }: { mode: Mode; children: React.Re
     toast.message("Wallet signed out");
   }, []);
 
+  const environment: AppEnvironment = mode === "simulation" ? "simulation" : chainKey;
+
   const value = useMemo(
     () => ({
       mode,
+      environment,
+      setEnvironment,
+      switchingEnv,
       role,
       setRole,
       chainKey,
@@ -137,6 +200,9 @@ export function AppProvider({ mode, children }: { mode: Mode; children: React.Re
     }),
     [
       mode,
+      environment,
+      setEnvironment,
+      switchingEnv,
       role,
       setRole,
       chainKey,
@@ -157,6 +223,6 @@ export function AppProvider({ mode, children }: { mode: Mode; children: React.Re
 
 export function useApp() {
   const c = useContext(Ctx);
-  if (!c) throw new Error("useApp outside AppProvider");
+  if (!c) throw new Error("useApp must be inside AppProvider");
   return c;
 }

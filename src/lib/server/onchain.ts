@@ -36,6 +36,7 @@ export interface VerifiedEscrowTx {
   blockNumber: bigint;
   sender: Address;
   explorerUrl: string;
+  resolvedReleased?: boolean;
 }
 
 export async function verifyEscrowReceipt(params: {
@@ -72,21 +73,29 @@ export async function verifyEscrowReceipt(params: {
   const expectedTaskBytes32 = taskIdToBytes32(params.taskId).toLowerCase();
   const escrowAddr = cfg.escrowAddress.toLowerCase();
 
-  const matched = receipt.logs.some((log) => {
-    if (log.address.toLowerCase() !== escrowAddr) return false;
+  let matched = false;
+  let resolvedReleased: boolean | undefined;
+  for (const log of receipt.logs) {
+    if (log.address.toLowerCase() !== escrowAddr) continue;
     try {
       const decoded = decodeEventLog({
         abi: ESCROW_EVENTS_ABI,
         data: log.data,
         topics: log.topics,
       });
-      if (decoded.eventName !== params.expectedEvent) return false;
-      const args = decoded.args as { id?: Hex };
-      return args.id?.toLowerCase() === expectedTaskBytes32;
+      if (decoded.eventName !== params.expectedEvent) continue;
+      const args = decoded.args as { id?: Hex; released?: boolean };
+      if (args.id?.toLowerCase() === expectedTaskBytes32) {
+        matched = true;
+        if (decoded.eventName === "TaskResolved") {
+          resolvedReleased = Boolean(args.released);
+        }
+        break;
+      }
     } catch {
-      return false;
+      continue;
     }
-  });
+  }
 
   if (!matched) {
     throw new DomainError(
@@ -103,5 +112,6 @@ export async function verifyEscrowReceipt(params: {
     blockNumber: receipt.blockNumber,
     sender: receipt.from,
     explorerUrl: `${cfg.explorerUrl}/tx/${params.txHash}`,
+    resolvedReleased,
   };
 }

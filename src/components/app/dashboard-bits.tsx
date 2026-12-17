@@ -6,19 +6,19 @@ import type { Task, TaskState, Worker } from "@/lib/domain/types";
 import { splitAmount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** The top band. Always a deep navy surface, in both themes, so the one amber beam has something to cut through. */
+/** The top band. Always a deep obsidian surface, in both themes, so the Primus vermilion glow has contrast. */
 export function DashboardHero({ workspace, escrow, open, success, attention, simulation }: { workspace: string; escrow: number; open: number; success: number; attention: number; simulation: boolean }) {
   const e = splitAmount(escrow);
   return (
-    <section className="pp-rise-in relative isolate overflow-hidden rounded-stage bg-[#0a1530] text-[#eef2fa] shadow-raised" style={{ ["--d" as string]: 0 }}>
-      <div aria-hidden className="absolute inset-0 -z-10 bg-[radial-gradient(60%_90%_at_88%_10%,rgba(255,200,100,.22),transparent_60%),radial-gradient(50%_70%_at_0%_100%,rgba(70,110,255,.22),transparent_60%)]" />
+    <section className="pp-rise-in relative isolate overflow-hidden rounded-stage bg-[#0b0b0c] text-[#f7f4ef] shadow-raised" style={{ ["--d" as string]: 0 }}>
+      <div aria-hidden className="absolute inset-0 -z-10 bg-[radial-gradient(60%_90%_at_88%_10%,rgba(253,76,0,.28),transparent_60%),radial-gradient(50%_70%_at_0%_100%,rgba(255,134,76,.14),transparent_60%)]" />
       <div aria-hidden className="dots absolute inset-0 -z-10 opacity-30 [mask-image:linear-gradient(90deg,transparent,#000_70%)]" />
       <div className="grid items-center gap-6 p-6 sm:p-8 md:grid-cols-[1fr_auto]">
         <div className="grid gap-5">
           <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#b4c0d8]">
             <span className="font-medium text-[#eef2fa]">{workspace}</span>
             <span aria-hidden>·</span>
-            <span className="inline-flex items-center gap-1"><ShieldCheck className="size-3.5" /> {simulation ? "Simulation, no real funds" : "Live on Base Sepolia"}</span>
+            <span className="inline-flex items-center gap-1"><ShieldCheck className="size-3.5" /> {simulation ? "Simulation sandbox · Switch to Base Mainnet or Sepolia above" : "Live on Base · Native Circle USDC"}</span>
           </div>
           <div>
             <p className="text-[13px] font-medium text-[#b4c0d8]">Held in escrow right now</p>
@@ -69,7 +69,6 @@ const GROUPS: { label: string; states: TaskState[]; bar: string; dot: string }[]
   { label: "Refunded", states: ["refunded"], bar: "bg-text-3", dot: "bg-text-3" },
 ];
 
-/** Where every task is right now: one proportional bar, then each stage with its count and the USDC sitting in it. */
 export function Pipeline({ tasks }: { tasks: Task[] }) {
   const total = tasks.length || 1;
   const rows = GROUPS.map((g) => {

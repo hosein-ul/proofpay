@@ -7,13 +7,6 @@ export const SESSION_COOKIE = "pp_session";
 const NONCE_TTL_MS = 10 * 60 * 1000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
-interface NonceEntry {
-  nonce: string;
-  expiresAt: number;
-}
-
-const nonces = new Map<string, NonceEntry>();
-
 function sessionSecret(): string {
   const s = process.env.SESSION_SECRET;
   if (s && s.length >= 16) return s;
@@ -28,13 +21,23 @@ function signPayload(payloadB64: string): string {
 }
 
 export function issueNonce(): string {
-  const now = Date.now();
-  if (nonces.size > 2000) {
-    for (const [k, v] of nonces) if (v.expiresAt < now) nonces.delete(k);
-  }
-  const nonce = crypto.randomBytes(16).toString("hex");
-  nonces.set(nonce, { nonce, expiresAt: now + NONCE_TTL_MS });
-  return nonce;
+  const rand = crypto.randomBytes(12).toString("hex");
+  const expiresAt = Date.now() + NONCE_TTL_MS;
+  const payload = `${rand}.${expiresAt}`;
+  const sig = signPayload(`nonce:${payload}`);
+  return `${payload}.${sig}`;
+}
+
+function verifyStatelessNonce(nonce: string): boolean {
+  const parts = nonce.split(".");
+  if (parts.length !== 3) return false;
+  const [rand, expRaw, sig] = parts;
+  if (!rand || !expRaw || !sig) return false;
+  const exp = Number(expRaw);
+  if (!Number.isFinite(exp) || exp < Date.now()) return false;
+  const expected = signPayload(`nonce:${rand}.${expRaw}`);
+  if (sig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
 }
 
 export function buildSignInMessage(params: { address: Address; nonce: string; chainId: number; domain?: string }): string {
@@ -63,12 +66,9 @@ export async function verifyWalletLogin(params: {
   chainId: number;
   domain?: string;
 }): Promise<{ session: WalletSession; cookieValue: string }> {
-  const entry = nonces.get(params.nonce);
-  if (!entry || entry.expiresAt < Date.now()) {
-    nonces.delete(params.nonce);
+  if (!verifyStatelessNonce(params.nonce)) {
     throw new DomainError("unauthorized", "Sign-in nonce is invalid or expired. Please try again.", 401);
   }
-  nonces.delete(params.nonce);
 
   const message = buildSignInMessage({
     address: params.address,
@@ -118,27 +118,28 @@ export function getWalletSession(req: Request): WalletSession | null {
   if (!raw) return null;
   const [payloadB64, sig] = raw.split(".");
   if (!payloadB64 || !sig) return null;
-
-  const expected = signPayload(payloadB64);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-
   try {
-    const session = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as WalletSession;
-    if (!session.address || typeof session.expiresAt !== "number" || session.expiresAt < Date.now()) return null;
-    return session;
+    const expected = signPayload(payloadB64);
+    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+      return null;
+    }
+    const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as WalletSession;
+    if (!parsed.address || !parsed.expiresAt || parsed.expiresAt < Date.now()) return null;
+    return parsed;
   } catch {
     return null;
   }
 }
 
-export function sessionSetCookieHeader(cookieValue: string): string {
+export function buildSessionCookieHeader(cookieValue: string): string {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`;
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  return `${SESSION_COOKIE}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
 export function clearSessionCookieHeader(): string {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
+
+export const sessionSetCookieHeader = buildSessionCookieHeader;
