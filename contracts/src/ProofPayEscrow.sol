@@ -23,7 +23,7 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
         uint64 fundedAt;
         uint64 disputedAt;
         State state;
-        IPrimusZKTLS taskVerifier; // Snapshotted at creation so owner setVerifier() cannot rug active escrows
+        IPrimusZKTLS taskVerifier; // Snapshotted at creation so owner setVerifier() cannot affect active escrows
         bytes32 urlHash;
         bytes32 conditionsHash;
         bytes32 additionParamsHash;
@@ -36,9 +36,12 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
     uint64 public constant MAX_SKEW = 5 minutes;
     uint64 public constant ARBITER_TIMEOUT = 30 days;
 
+    uint128 public maxTaskAmount;
+    uint256 public maxTotalEscrow;
+    uint256 public activeEscrowTotal;
+
     mapping(bytes32 => Task) public tasks;
     mapping(bytes32 => bool) public consumed;
-    /// @notice Pull-payment balances populated by splitStale() so a Circle USDC blacklisted party cannot DoS the other party.
     mapping(address => uint256) public claimable;
 
     event TaskCreated(bytes32 indexed id, address indexed payer, address indexed beneficiary, uint256 amount, uint64 deadline, address verifier);
@@ -51,6 +54,7 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
     event Claimed(address indexed account, uint256 amount);
     event VerifierChanged(address indexed verifier);
     event ArbiterChanged(address indexed arbiter);
+    event ExposureCapsUpdated(uint128 maxTaskAmount, uint256 maxTotalEscrow);
 
     error BadState(State have);
     error NotPayer();
@@ -68,6 +72,7 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
     error ArbiterStillHasTime();
     error OutsideWindow();
     error NothingToClaim();
+    error ExposureCapExceeded(string kind);
 
     constructor(IERC20 token_, IPrimusZKTLS verifier_, address arbiter_, address owner_) Ownable(owner_) {
         if (address(token_) == address(0) || address(verifier_) == address(0) || arbiter_ == address(0)) revert ZeroAddress();
@@ -88,6 +93,12 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
         emit ArbiterChanged(a);
     }
 
+    function setExposureCaps(uint128 maxTaskAmount_, uint256 maxTotalEscrow_) external onlyOwner {
+        maxTaskAmount = maxTaskAmount_;
+        maxTotalEscrow = maxTotalEscrow_;
+        emit ExposureCapsUpdated(maxTaskAmount_, maxTotalEscrow_);
+    }
+
     function pause() external onlyOwner { _pause(); }
     function unpause() external onlyOwner { _unpause(); }
 
@@ -104,6 +115,7 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
         if (tasks[id].state != State.None) revert TaskExists();
         if (amount == 0 || beneficiary == address(0)) revert ZeroValue();
         if (deadline <= block.timestamp) revert BadDeadline();
+        if (maxTaskAmount > 0 && amount > maxTaskAmount) revert ExposureCapExceeded("task");
         tasks[id] = Task(
             msg.sender,
             beneficiary,
@@ -126,13 +138,15 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
         if (t.state != State.Draft) revert BadState(t.state);
         if (msg.sender != t.payer) revert NotPayer();
         if (t.deadline <= block.timestamp) revert DeadlinePassed();
+        if (maxTaskAmount > 0 && t.amount > maxTaskAmount) revert ExposureCapExceeded("task");
+        if (maxTotalEscrow > 0 && activeEscrowTotal + t.amount > maxTotalEscrow) revert ExposureCapExceeded("total");
         t.state = State.Funded;
         t.fundedAt = uint64(block.timestamp);
+        activeEscrowTotal += t.amount;
         token.safeTransferFrom(msg.sender, address(this), t.amount);
         emit TaskFunded(id, t.amount);
     }
 
-    /// @notice Valid cryptographic proof settles Funded tasks AND overrides unilateral payer dispute front-running before deadline.
     function settle(bytes32 id, Attestation calldata att) external nonReentrant whenNotPaused {
         Task storage t = tasks[id];
         if (t.state != State.Funded && t.state != State.Disputed) revert BadState(t.state);
@@ -153,6 +167,7 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
         t.taskVerifier.verifyAttestation(att);
 
         t.state = State.Settled;
+        activeEscrowTotal -= t.amount;
         token.safeTransfer(t.beneficiary, t.amount);
         emit TaskSettled(id, t.beneficiary, t.amount, digest);
     }
@@ -179,6 +194,7 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
         if (msg.sender != t.payer) revert NotPayer();
         if (block.timestamp <= t.deadline) revert DeadlineNotPassed();
         t.state = State.Refunded;
+        activeEscrowTotal -= t.amount;
         token.safeTransfer(t.payer, t.amount);
         emit TaskRefunded(id, t.payer, t.amount);
     }
@@ -197,16 +213,17 @@ contract ProofPayEscrow is Ownable2Step, Pausable, ReentrancyGuard {
         Task storage t = tasks[id];
         if (t.state != State.Disputed) revert BadState(t.state);
         t.state = State.Resolved;
+        activeEscrowTotal -= t.amount;
         token.safeTransfer(release ? t.beneficiary : t.payer, t.amount);
         emit TaskResolved(id, release);
     }
 
-    /// @notice Pull-payment escape hatch: credits claimable balances so Circle USDC blacklisting of one party cannot trap the other.
     function splitStale(bytes32 id) external nonReentrant {
         Task storage t = tasks[id];
         if (t.state != State.Disputed) revert BadState(t.state);
         if (block.timestamp < t.disputedAt + ARBITER_TIMEOUT) revert ArbiterStillHasTime();
         t.state = State.Resolved;
+        activeEscrowTotal -= t.amount;
         uint256 half = uint256(t.amount) / 2;
         uint256 rest = uint256(t.amount) - half;
         if (half > 0) claimable[t.beneficiary] += half;

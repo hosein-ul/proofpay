@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import type { Address } from "viem";
 import { toast } from "sonner";
@@ -39,6 +40,7 @@ const Ctx = createContext<AppCtx | null>(null);
 
 export function AppProvider({ mode: initialMode, children }: { mode: Mode; children: React.ReactNode }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [mode, setModeState] = useState<Mode>(initialMode);
   const [switchingEnv, setSwitchingEnv] = useState(false);
   const [role, setRoleState] = useState<RoleView>("payer");
@@ -113,6 +115,7 @@ export function AppProvider({ mode: initialMode, children }: { mode: Mode; child
             throw new Error(j.error?.message ?? "Could not switch environment.");
           }
           setModeState(nextMode);
+          await queryClient.invalidateQueries();
           router.refresh();
         }
         toast.success(
@@ -134,7 +137,7 @@ export function AppProvider({ mode: initialMode, children }: { mode: Mode; child
         setSwitchingEnv(false);
       }
     },
-    [mode, router],
+    [mode, queryClient, router],
   );
 
   const connectAndSignIn = useCallback(

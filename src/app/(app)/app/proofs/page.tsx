@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/ui/feedback";
 import { Identicon } from "@/components/ui/identicon";
 import { PROOF_ERRORS } from "@/lib/domain/errors";
 import { conditionText } from "@/lib/domain/condition";
-import {  schema } from "@/lib/db/client";
+import { schema } from "@/lib/db/client";
 import { listTasks, listWorkers, ready } from "@/lib/server/repo";
 import type { Attestation, VerificationResult } from "@/lib/domain/types";
 import { desc } from "drizzle-orm";
@@ -20,7 +20,8 @@ export default async function ProofsPage() {
   const [tasks, workers] = await Promise.all([listTasks(), listWorkers()]);
   const t = new Map(tasks.map((x) => [x.id, x]));
   const w = new Map(workers.map((x) => [x.id, x]));
-  const rows = await db.select().from(schema.attestations).orderBy(desc(schema.attestations.createdAt));
+  const allRows = tasks.length > 0 ? await db.select().from(schema.attestations).orderBy(desc(schema.attestations.createdAt)) : [];
+  const rows = allRows.filter((r) => t.has(r.taskId));
   return (
     <>
       <PageHeader title="Proofs" description="Every attestation submitted in this workspace, with its verification result. Open one to see what each side saw." />
