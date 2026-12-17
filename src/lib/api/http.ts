@@ -43,8 +43,8 @@ export function clientIp(req: Request): string {
   return h.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || h.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 }
 
-export function limit(req: Request, bucket: string, n = 20, windowMs = 60_000) {
-  const r = rateLimit(`${bucket}:${clientIp(req)}`, n, windowMs);
+export async function limit(req: Request, bucket: string, n = 20, windowMs = 60_000) {
+  const r = await rateLimit(`${bucket}:${clientIp(req)}`, n, windowMs);
   if (!r.ok) throw new DomainError("rate_limited", "Too many requests. Wait a moment and try again.", 429);
   return r;
 }

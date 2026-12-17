@@ -1,17 +1,35 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Play, Public_Sans } from "next/font/google";
+import { headers } from "next/headers";
+import { Instrument_Serif, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/providers";
 import { PRODUCT_NAME, SITE_URL, TAGLINE } from "@/lib/config";
 
-const publicSans = Public_Sans({ subsets: ["latin"], variable: "--font-public-sans", display: "swap" });
-const play = Play({ subsets: ["latin"], weight: ["400", "700"], variable: "--font-play", display: "swap" });
-const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jbmono", display: "swap" });
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-jakarta",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
+  variable: "--font-instrument-serif",
+  display: "swap",
+});
+
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jbmono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: { default: `${PRODUCT_NAME} — ${TAGLINE}`, template: `%s · ${PRODUCT_NAME}` },
-  description: "Non-custodial Circle USDC escrow on Base Mainnet & Base Sepolia powered by Primus zkTLS.",
+  title: { default: `${PRODUCT_NAME} · ${TAGLINE}`, template: `%s · ${PRODUCT_NAME}` },
+  description: "Non-custodial Circle USDC escrow on Base that releases funds only when a Primus zkTLS proof verifies the agreed outcome.",
   applicationName: PRODUCT_NAME,
   openGraph: { type: "website", siteName: PRODUCT_NAME },
   twitter: { card: "summary_large_image" },
@@ -27,11 +45,12 @@ export const viewport: Viewport = {
 
 const themeScript = `try{var t=localStorage.getItem('pp-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;else document.documentElement.dataset.theme='dark'}catch(e){}`;
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
-    <html lang="en" className={`${publicSans.variable} ${play.variable} ${mono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${jakarta.variable} ${instrumentSerif.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
         <Providers>{children}</Providers>
