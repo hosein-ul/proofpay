@@ -1,6 +1,5 @@
 import type { ProofErrorCode } from "./types";
 
-/** Error taxonomy: what happened, and what the person can do next. Shown inline in the UI. */
 export const PROOF_ERRORS: Record<ProofErrorCode, { title: string; body: string; recovery: string; tone: "bad" | "warn" }> = {
   proof_invalid: {
     title: "Proof invalid",
@@ -60,7 +59,7 @@ export const PROOF_ERRORS: Record<ProofErrorCode, { title: string; body: string;
 
 export class DomainError extends Error {
   constructor(
-    public code: ProofErrorCode | "not_found" | "forbidden" | "invalid_state" | "bad_request" | "rate_limited" | "conflict",
+    public code: ProofErrorCode | "not_found" | "forbidden" | "unauthorized" | "internal" | "invalid_state" | "bad_request" | "rate_limited" | "conflict",
     message: string,
     public status = 400,
   ) {
