@@ -1,10 +1,11 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, CalendarClock, ChevronRight, FastForward, Fingerprint, Gavel, Link2, MoreHorizontal, ShieldCheck, Undo2, Wallet } from "lucide-react";
+import { ArrowRight, CalendarClock, ChevronRight, ExternalLink, FastForward, Fingerprint, Gavel, Link2, MoreHorizontal, ShieldCheck, Undo2, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import type { Address } from "viem";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Chip, ModeBadge, SimTag, StatusChip } from "@/components/ui/chips";
@@ -15,17 +16,18 @@ import { Field, NumberInput, Textarea, RadioCards, Switch } from "@/components/u
 import { Identicon } from "@/components/ui/identicon";
 import { TokenOnChain } from "@/components/ui/marks";
 import { Confirm, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal } from "@/components/ui/overlay";
-import { conditionText } from "@/lib/domain/condition";
+import { CHAINS } from "@/lib/chains";
+import { conditionText, taskIdToBytes32, taskOnChainHashes } from "@/lib/domain/condition";
 import { PROOF_ERRORS } from "@/lib/domain/errors";
 import { isTerminal } from "@/lib/domain/state-machine";
 import { OP_LABEL, STATE_LABEL, STATE_TONE, type Attestation, type LedgerEntry, type ProofErrorCode, type Task, type TaskEvent, type VerificationResult, type Worker } from "@/lib/domain/types";
 import { absoluteDateTime, splitAmount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { runPrimusAttestation } from "@/lib/client/primus";
+import { createAndFundTaskOnChain, disputeOnChain, refundOnChain, resolveOnChain, settleOnChain } from "@/lib/client/wallet";
 import { markOnboarding } from "./onboarding";
 import { useApp } from "./context";
 import { StateRail } from "./state-rail";
-import { TrustModel } from "./trust-model";
 
 export interface DetailData {
   task: Task;
@@ -49,10 +51,27 @@ const EVENT_TITLE: Record<string, string> = {
   disputed: "Dispute opened",
   resolved: "Dispute resolved",
 };
-const EVENT_TONE: Record<string, TimelineItem["tone"]> = { settled: "ok", resolved: "ok", verified: "info", funded: "info", proof_failed: "bad", disputed: "bad", expired: "warn", proof_started: "warn", refunded: "mute", task_created: "mute", awaiting_proof: "info", proof_submitted: "warn" };
+const EVENT_TONE: Record<string, TimelineItem["tone"]> = {
+  settled: "ok",
+  resolved: "ok",
+  verified: "info",
+  funded: "info",
+  proof_failed: "bad",
+  disputed: "bad",
+  expired: "warn",
+  proof_started: "warn",
+  refunded: "mute",
+  task_created: "mute",
+  awaiting_proof: "info",
+  proof_submitted: "warn",
+};
 
 async function call(path: string, body?: unknown, key?: string) {
-  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }, body: JSON.stringify(body ?? {}) });
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) },
+    body: JSON.stringify(body ?? {}),
+  });
   const j = await r.json();
   if (!r.ok) throw Object.assign(new Error(j.error?.message ?? "Request failed"), { recovery: j.error?.recovery as string | undefined });
   return j;
@@ -60,27 +79,106 @@ async function call(path: string, body?: unknown, key?: string) {
 
 export function TaskDetailView({ data }: { data: DetailData }) {
   const { task, worker, events, attestations, ledger } = data;
-  const { role, mode } = useApp();
+  const { role, mode, chainKey, walletAddress, authenticatedAddress, connectAndSignIn } = useApp();
   const router = useRouter();
   const [dlg, setDlg] = useState<null | "fund" | "prove" | "refund" | "dispute" | "resolve" | "ff">(null);
   const a = splitAmount(task.amount);
   const done = isTerminal(task.state);
+  const isLive = task.mode === "live";
+  const activeChain = CHAINS[chainKey];
   const lastFail = [...events].reverse().find((e) => e.type === "proof_failed");
 
-  const refresh = () => router.refresh();
-  const fund = useMutation({ mutationFn: () => call(`/api/tasks/${task.id}/fund`, {}, `fund-${task.id}`), onSuccess: () => { toast.success("Escrow funded", { description: `${a.whole}${a.dec} USDC locked (simulated).` }); markOnboarding("fund"); setDlg(null); refresh(); }, onError: (e: Error) => toast.error("Couldn’t fund the escrow", { description: e.message }) });
-  const refund = useMutation({ mutationFn: () => call(`/api/tasks/${task.id}/refund`, {}, `refund-${task.id}`), onSuccess: () => { toast.success("Refunded to payer"); setDlg(null); refresh(); }, onError: (e: Error) => toast.error("Couldn’t refund", { description: e.message }) });
-  const ff = useMutation({ mutationFn: () => call(`/api/tasks/${task.id}/expire`, { force: true }), onSuccess: () => { toast.message("Deadline fast-forwarded", { description: "Simulation only. The task is now expired." }); setDlg(null); refresh(); }, onError: (e: Error) => toast.error("Couldn’t fast-forward", { description: e.message }) });
+  const ensureWallet = async (): Promise<Address> => {
+    if (authenticatedAddress && walletAddress) return walletAddress;
+    const addr = await connectAndSignIn(chainKey);
+    if (!addr) throw new Error("Wallet authentication is required for live on-chain transactions.");
+    return addr;
+  };
 
+  const refresh = () => router.refresh();
+
+  const fund = useMutation({
+    mutationFn: async () => {
+      if (isLive) {
+        const account = await ensureWallet();
+        const hashes = taskOnChainHashes(task);
+        const deadlineSec = BigInt(Math.floor(Date.parse(task.deadline) / 1000));
+        const { fundTx } = await createAndFundTaskOnChain({
+          chainKey,
+          account,
+          taskIdBytes32: hashes.taskIdBytes32,
+          beneficiary: worker.address as Address,
+          amountAtomic: BigInt(task.amount),
+          deadlineSec,
+          urlHash: hashes.urlHash,
+          conditionsHash: hashes.conditionsHash,
+          additionParamsHash: hashes.additionParamsHash,
+          dataHash: hashes.dataHash,
+        });
+        return call(`/api/tasks/${task.id}/fund`, { txHash: fundTx, chainKey }, `fund-${task.id}`);
+      }
+      return call(`/api/tasks/${task.id}/fund`, {}, `fund-${task.id}`);
+    },
+    onSuccess: () => {
+      toast.success("Escrow funded", {
+        description: isLive ? `${a.whole}${a.dec} Circle USDC locked on ${activeChain.name}.` : `${a.whole}${a.dec} USDC locked (simulated).`,
+      });
+      markOnboarding("fund");
+      setDlg(null);
+      refresh();
+    },
+    onError: (e: Error) => toast.error("Couldn’t fund the escrow", { description: e.message }),
+  });
+
+  const refund = useMutation({
+    mutationFn: async () => {
+      if (isLive) {
+        const account = await ensureWallet();
+        const txHash = await refundOnChain({ chainKey, account, taskIdBytes32: taskIdToBytes32(task.id) });
+        return call(`/api/tasks/${task.id}/refund`, { txHash, chainKey }, `refund-${task.id}`);
+      }
+      return call(`/api/tasks/${task.id}/refund`, {}, `refund-${task.id}`);
+    },
+    onSuccess: () => {
+      toast.success("Refunded to payer", { description: isLive ? `Confirmed on ${activeChain.name}.` : undefined });
+      setDlg(null);
+      refresh();
+    },
+    onError: (e: Error) => toast.error("Couldn’t refund", { description: e.message }),
+  });
+
+  const ff = useMutation({
+    mutationFn: () => call(`/api/tasks/${task.id}/expire`, { force: true }),
+    onSuccess: () => {
+      toast.message("Deadline fast-forwarded", { description: "Simulation only. The task is now expired." });
+      setDlg(null);
+      refresh();
+    },
+    onError: (e: Error) => toast.error("Couldn’t fast-forward", { description: e.message }),
+  });
+
+  const canWorkerProve = ["awaiting_proof", "funded", "disputed"].includes(task.state);
   const primary = (() => {
     if (role === "auditor") return null;
     if (task.state === "draft" && role === "payer") return { label: "Fund escrow", icon: Wallet, on: () => setDlg("fund") };
-    if (["awaiting_proof", "funded"].includes(task.state) && role === "worker") return { label: "Generate proof", icon: Fingerprint, on: () => setDlg("prove") };
+    if (canWorkerProve && role === "worker") return { label: "Generate proof", icon: Fingerprint, on: () => setDlg("prove") };
     if (task.state === "expired" && role === "payer") return { label: "Refund to payer", icon: Undo2, on: () => setDlg("refund") };
     if (task.state === "disputed" && role === "payer") return { label: "Resolve dispute", icon: Gavel, on: () => setDlg("resolve") };
     return null;
   })();
-  const waiting = !primary && !done && role !== "auditor" ? (task.state === "draft" ? "Waiting for the payer to fund" : ["awaiting_proof", "funded"].includes(task.state) ? "Waiting for the worker’s proof" : task.state === "expired" ? "Waiting for the payer to refund" : task.state === "disputed" ? "Waiting for the arbiter" : null) : null;
+
+  const waiting =
+    !primary && !done && role !== "auditor"
+      ? task.state === "draft"
+        ? "Waiting for the payer to fund"
+        : ["awaiting_proof", "funded"].includes(task.state)
+          ? "Waiting for the worker’s proof"
+          : task.state === "expired"
+            ? "Waiting for the payer to refund"
+            : task.state === "disputed"
+              ? "Waiting for the arbiter (or a valid proof before deadline)"
+              : null
+      : null;
 
   const timeline: TimelineItem[] = events.map((e) => ({
     id: e.id,
@@ -95,7 +193,6 @@ export function TaskDetailView({ data }: { data: DetailData }) {
 
   return (
     <div className="grid gap-5">
-      {/* header */}
       <section className="relative overflow-hidden rounded-stage bg-raised shadow-raised">
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_120%_at_100%_0%,var(--light-quiet),transparent_60%)]" />
         <div className="relative grid gap-5 p-5 sm:p-6 lg:grid-cols-[1fr_auto] lg:items-start">
@@ -179,12 +276,20 @@ export function TaskDetailView({ data }: { data: DetailData }) {
                 <Timeline items={timeline} />
               </TabsContent>
               <TabsContent value="proof">
-                <ProofTab data={data} onProve={role === "worker" && ["awaiting_proof", "funded"].includes(task.state) ? () => setDlg("prove") : undefined} />
+                <ProofTab data={data} onProve={role === "worker" && canWorkerProve ? () => setDlg("prove") : undefined} />
               </TabsContent>
               <TabsContent value="activity">
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[560px] text-[13.5px]">
-                    <thead className="text-left text-[12px] text-text-3"><tr><th className="pb-2 font-medium">When</th><th className="pb-2 font-medium">Event</th><th className="pb-2 font-medium">Actor</th><th className="pb-2 font-medium">Transition</th><th className="pb-2 font-medium">Tx</th></tr></thead>
+                    <thead className="text-left text-[12px] text-text-3">
+                      <tr>
+                        <th className="pb-2 font-medium">When</th>
+                        <th className="pb-2 font-medium">Event</th>
+                        <th className="pb-2 font-medium">Actor</th>
+                        <th className="pb-2 font-medium">Transition</th>
+                        <th className="pb-2 font-medium">Tx</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {[...events].reverse().map((e) => (
                         <tr key={e.id} className="border-t border-line align-top">
@@ -192,7 +297,25 @@ export function TaskDetailView({ data }: { data: DetailData }) {
                           <td className="py-2.5 pr-4 font-medium">{EVENT_TITLE[e.type] ?? e.type}</td>
                           <td className="py-2.5 pr-4 text-text-2">{e.actorName}</td>
                           <td className="py-2.5 pr-4 text-text-2">{e.from ? `${STATE_LABEL[e.from]} → ` : ""}{e.to ? STATE_LABEL[e.to] : "—"}</td>
-                          <td className="py-2.5">{e.txHash ? <Hash value={e.txHash} head={8} tail={6} /> : <span className="text-text-3">—</span>}</td>
+                          <td className="py-2.5">
+                            {e.txHash ? (
+                              isLive ? (
+                                <a
+                                  href={`${activeChain.explorerUrl}/tx/${e.txHash}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-light-text hover:underline"
+                                >
+                                  <Hash value={e.txHash} head={8} tail={6} />
+                                  <ExternalLink className="size-3" />
+                                </a>
+                              ) : (
+                                <Hash value={e.txHash} head={8} tail={6} />
+                              )
+                            ) : (
+                              <span className="text-text-3">—</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -204,7 +327,14 @@ export function TaskDetailView({ data }: { data: DetailData }) {
                   <EmptyState title="No ledger entries yet" body="Entries appear when the escrow is funded, and again on release or refund." className="rounded-panel" />
                 ) : (
                   <table className="w-full text-[13.5px]">
-                    <thead className="text-left text-[12px] text-text-3"><tr><th className="pb-2 font-medium">When</th><th className="pb-2 font-medium">Entry</th><th className="pb-2 font-medium">From → to</th><th className="pb-2 text-right font-medium">Amount</th></tr></thead>
+                    <thead className="text-left text-[12px] text-text-3">
+                      <tr>
+                        <th className="pb-2 font-medium">When</th>
+                        <th className="pb-2 font-medium">Entry</th>
+                        <th className="pb-2 font-medium">From → to</th>
+                        <th className="pb-2 text-right font-medium">Amount</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {ledger.map((l) => (
                         <tr key={l.id} className="border-t border-line">
@@ -220,12 +350,26 @@ export function TaskDetailView({ data }: { data: DetailData }) {
               </TabsContent>
               <TabsContent value="settings">
                 <div className="grid max-w-[560px] gap-5">
-                  <div className="grid gap-1"><h3 className="text-[14px] font-semibold">Refund policy</h3><p className="text-[13.5px] text-text-2">{task.refundPolicy === "auto" ? "Automatic: after the deadline, the payer can refund in one step." : "Payer approval: the payer must approve any refund."}</p></div>
-                  <div className="grid gap-1"><h3 className="text-[14px] font-semibold">Webhooks</h3><p className="text-[13.5px] text-text-2">Events for this task are sent to your workspace webhooks. See Settings → Webhooks.</p></div>
-                  <Callout tone="sim" title="Simulation controls">
-                    In Simulation you can fast-forward a task to its deadline to see the expiry and refund path.
-                    <div className="mt-2"><Button size="sm" variant="secondary" disabled={done || task.mode !== "simulation"} onClick={() => setDlg("ff")}><FastForward className="size-3.5" /> Fast-forward to deadline</Button></div>
-                  </Callout>
+                  <div className="grid gap-1">
+                    <h3 className="text-[14px] font-semibold">Refund policy</h3>
+                    <p className="text-[13.5px] text-text-2">{task.refundPolicy === "auto" ? "Automatic: after the deadline, the payer can refund in one step." : "Payer approval: the payer must approve any refund."}</p>
+                  </div>
+                  <div className="grid gap-1">
+                    <h3 className="text-[14px] font-semibold">Settlement contract</h3>
+                    <p className="text-[13.5px] text-text-2">
+                      {isLive ? `${activeChain.name} · Circle USDC (${activeChain.usdcAddress})` : "Simulation mode (no on-chain contract call)."}
+                    </p>
+                  </div>
+                  {task.mode === "simulation" && (
+                    <Callout tone="sim" title="Simulation controls">
+                      In Simulation you can fast-forward a task to its deadline to see the expiry and refund path.
+                      <div className="mt-2">
+                        <Button size="sm" variant="secondary" disabled={done} onClick={() => setDlg("ff")}>
+                          <FastForward className="size-3.5" /> Fast-forward to deadline
+                        </Button>
+                      </div>
+                    </Callout>
+                  )}
                 </div>
               </TabsContent>
             </div>
@@ -252,7 +396,9 @@ export function TaskDetailView({ data }: { data: DetailData }) {
           <section className="rounded-panel bg-raised p-4 shadow-raised">
             <h2 className="text-[14px] font-semibold">Share</h2>
             <div className="mt-2"><CopyField value={`/app/tasks/${task.id}`} label="Task link" /></div>
-            <p className="mt-2 flex items-center gap-1.5 text-[12px] text-text-3"><Link2 className="size-3" /> Opens the demo workspace.</p>
+            <p className="mt-2 flex items-center gap-1.5 text-[12px] text-text-3">
+              <Link2 className="size-3" /> {isLive ? `Live task on ${activeChain.name}.` : "Opens the simulation workspace."}
+            </p>
           </section>
         </aside>
       </div>
@@ -261,17 +407,29 @@ export function TaskDetailView({ data }: { data: DetailData }) {
         open={dlg === "fund"}
         onOpenChange={(o) => !o && setDlg(null)}
         title="Fund the escrow?"
-        description={`${a.whole}${a.dec} mock USDC will be locked until a valid proof arrives or the deadline passes. In Simulation, no real funds move.`}
-        confirmLabel="Fund escrow"
+        description={
+          isLive
+            ? `${a.whole}${a.dec} Circle USDC will be locked in ProofPayEscrow on ${activeChain.name} until a valid Primus zkTLS proof settles or the deadline passes.`
+            : `${a.whole}${a.dec} USDC will be locked in Simulation mode. No real funds move.`
+        }
+        confirmLabel={isLive ? `Approve & Fund on ${activeChain.shortName}` : "Fund escrow"}
         danger={false}
         loading={fund.isPending}
         onConfirm={() => fund.mutate()}
       />
-      <Confirm open={dlg === "refund"} onOpenChange={(o) => !o && setDlg(null)} title="Refund the escrow to the payer?" description="The locked funds return to the payer. The task will be closed as refunded." confirmLabel="Refund" loading={refund.isPending} onConfirm={() => refund.mutate()} />
+      <Confirm
+        open={dlg === "refund"}
+        onOpenChange={(o) => !o && setDlg(null)}
+        title="Refund the escrow to the payer?"
+        description={isLive ? `Calls refund() on ProofPayEscrow (${activeChain.name}) to return locked USDC to the payer.` : "The locked funds return to the payer. The task will be closed as refunded."}
+        confirmLabel="Refund"
+        loading={refund.isPending}
+        onConfirm={() => refund.mutate()}
+      />
       <Confirm open={dlg === "ff"} onOpenChange={(o) => !o && setDlg(null)} title="Fast-forward to the deadline?" description="This marks the deadline as passed so you can try expiry and refund. It only exists in Simulation." confirmLabel="Fast-forward" danger={false} loading={ff.isPending} onConfirm={() => ff.mutate()} />
-      <ProofDialog open={dlg === "prove"} onOpenChange={(o) => !o && setDlg(null)} task={task} worker={worker} onDone={() => { setDlg(null); refresh(); }} />
-      <DisputeDialog open={dlg === "dispute"} onOpenChange={(o) => !o && setDlg(null)} task={task} onDone={() => { setDlg(null); refresh(); }} />
-      <ResolveDialog open={dlg === "resolve"} onOpenChange={(o) => !o && setDlg(null)} task={task} onDone={() => { setDlg(null); refresh(); }} />
+      <ProofDialog open={dlg === "prove"} onOpenChange={(o) => !o && setDlg(null)} task={task} worker={worker} ensureWallet={ensureWallet} onDone={() => { setDlg(null); refresh(); }} />
+      <DisputeDialog open={dlg === "dispute"} onOpenChange={(o) => !o && setDlg(null)} task={task} ensureWallet={ensureWallet} onDone={() => { setDlg(null); refresh(); }} />
+      <ResolveDialog open={dlg === "resolve"} onOpenChange={(o) => !o && setDlg(null)} task={task} ensureWallet={ensureWallet} onDone={() => { setDlg(null); refresh(); }} />
       <span className="hidden" aria-hidden>{mode}</span>
     </div>
   );
@@ -329,8 +487,24 @@ function ProofTab({ data, onProve }: { data: DetailData; onProve?: () => void })
   );
 }
 
-function ProofDialog({ open, onOpenChange, task, worker, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; task: Task; worker: Worker; onDone: () => void }) {
+function ProofDialog({
+  open,
+  onOpenChange,
+  task,
+  worker,
+  ensureWallet,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  task: Task;
+  worker: Worker;
+  ensureWallet: () => Promise<Address>;
+  onDone: () => void;
+}) {
   const router = useRouter();
+  const { chainKey } = useApp();
+  const activeChain = CHAINS[chainKey];
   const c = task.condition;
   const passValue = c.op.startsWith("<") ? c.threshold - Math.max(1, Math.round(c.threshold * 0.1)) : c.threshold + Math.max(1, Math.round(c.threshold * 0.15));
   const failValue = c.op.startsWith("<") ? c.threshold + Math.max(1, Math.round(c.threshold * 0.2)) : c.threshold - Math.max(1, Math.round(c.threshold * 0.2));
@@ -339,16 +513,28 @@ function ProofDialog({ open, onOpenChange, task, worker, onDone }: { open: boole
   const v = value === "" ? (fail ? failValue : passValue) : value;
   const [err, setErr] = useState<{ code: ProofErrorCode; msg: string } | null>(null);
   const live = task.mode === "live";
+
   const m = useMutation({
     mutationFn: async () => {
-      // Live: the Primus extension makes the proof in this browser; we only forward what it returns.
-      if (live) return call(`/api/tasks/${task.id}/proof`, { attestation: await runPrimusAttestation(task.id), actor: worker.name }, crypto.randomUUID());
+      if (live) {
+        const account = await ensureWallet();
+        const attestation = await runPrimusAttestation(task.id);
+        const txHash = await settleOnChain({
+          chainKey,
+          account,
+          taskIdBytes32: taskIdToBytes32(task.id),
+          attestation,
+        });
+        return call(`/api/tasks/${task.id}/proof`, { attestation, txHash, chainKey, actor: worker.name }, crypto.randomUUID());
+      }
       return call(`/api/tasks/${task.id}/proof`, { value: v, actor: worker.name }, crypto.randomUUID());
     },
     onSuccess: (r: { attestationId: string; settled: boolean; verification: VerificationResult }) => {
       markOnboarding("prove");
       if (r.settled) {
-        toast.success("Proof verified. Funds released.", { description: `${worker.name} was paid (simulated).` });
+        toast.success("Proof verified. Funds released.", {
+          description: live ? `${worker.name} was paid on ${activeChain.name}.` : `${worker.name} was paid (simulated).`,
+        });
         router.push(`/app/proofs/${r.attestationId}?just=1`);
         onDone();
       } else {
@@ -360,38 +546,53 @@ function ProofDialog({ open, onOpenChange, task, worker, onDone }: { open: boole
     },
     onError: (e: Error & { recovery?: string }) => setErr({ code: "network_error", msg: e.message }),
   });
+
   return (
     <Modal
       open={open}
-      onOpenChange={(o) => { onOpenChange(o); if (!o) setErr(null); }}
+      onOpenChange={(o) => {
+        onOpenChange(o);
+        if (!o) setErr(null);
+      }}
       title="Generate a proof"
-      description={live ? `Prove ${conditionText(c)} with Primus. The proof is made in your browser by the Primus extension.` : `As ${worker.name}, attest what the source reports. The rule needs ${conditionText(c)}.`}
-      footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" loading={m.isPending} onClick={() => { setErr(null); m.mutate(); }}><Fingerprint className="size-4" /> {live ? "Start Primus attestation" : "Generate and verify"}</Button></>}
+      description={
+        live
+          ? `Prove ${conditionText(c)} with Primus zkTLS and settle on ${activeChain.name}.`
+          : `As ${worker.name}, attest what the source reports. The rule needs ${conditionText(c)}.`
+      }
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="primary" loading={m.isPending} onClick={() => { setErr(null); m.mutate(); }}>
+            <Fingerprint className="size-4" /> {live ? `Attest & Settle on ${activeChain.shortName}` : "Generate and verify"}
+          </Button>
+        </>
+      }
     >
       <div className="grid gap-4">
         {live ? (
           <>
-            <Callout tone="info" title="Live, on Base Sepolia (testnet)">
-              The Primus browser extension opens the data source, runs the TLS session and returns a signed attestation. We re-check it with the same six checks before releasing anything.
+            <Callout tone="info" title={`Live on ${activeChain.name}`}>
+              The Primus browser extension proves the HTTPS response over zkTLS, then your wallet submits <code>settle()</code> directly to ProofPayEscrow to release native Circle USDC atomically.
             </Callout>
             <ol className="grid gap-1.5 pl-5 text-[13.5px] text-text-2 [&_li]:list-decimal">
-              <li>Install the Primus extension if you have not.</li>
-              <li>Press Start. Approve the request in the extension.</li>
-              <li>Wait for the attestation. Do not close this window.</li>
+              <li>Install and unlock the Primus browser extension.</li>
+              <li>Approve the zkTLS attestation request in Primus.</li>
+              <li>Confirm the on-chain <code>settle()</code> transaction in your wallet.</li>
             </ol>
           </>
         ) : (
           <>
-        <Callout tone="sim" title="Simulation">
-          The demo source reports the value below. The proof is signed by a local test attestor and labelled as synthetic. The checks run exactly as in Live.
-        </Callout>
-        <Field label={`What the source reports for “${c.metric}”`} hint={`Rule: ${conditionText(c)}. Only the result (true or false) is disclosed to the verifier.`}>
-          <NumberInput value={value === "" ? v : value} onChange={setValue} unit={c.unit} />
-        </Field>
-        <label className="flex items-center gap-3 text-[13.5px]">
-          <Switch checked={fail} onCheckedChange={(b) => { setFail(b); setValue(""); }} label="Make the proof fail" />
-          Try a proof that does not meet the rule
-        </label>
+            <Callout tone="sim" title="Simulation">
+              The demo source reports the value below. The proof is signed by a local test attestor and labelled as synthetic. The checks run exactly as in Live.
+            </Callout>
+            <Field label={`What the source reports for “${c.metric}”`} hint={`Rule: ${conditionText(c)}. Only the result (true or false) is disclosed to the verifier.`}>
+              <NumberInput value={value === "" ? v : value} onChange={setValue} unit={c.unit} />
+            </Field>
+            <label className="flex items-center gap-3 text-[13.5px]">
+              <Switch checked={fail} onCheckedChange={(b) => { setFail(b); setValue(""); }} label="Make the proof fail" />
+              Try a proof that does not meet the rule
+            </label>
           </>
         )}
         {err && (
@@ -406,11 +607,53 @@ function ProofDialog({ open, onOpenChange, task, worker, onDone }: { open: boole
   );
 }
 
-function DisputeDialog({ open, onOpenChange, task, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; task: Task; onDone: () => void }) {
+function DisputeDialog({
+  open,
+  onOpenChange,
+  task,
+  ensureWallet,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  task: Task;
+  ensureWallet: () => Promise<Address>;
+  onDone: () => void;
+}) {
+  const { chainKey } = useApp();
   const [note, setNote] = useState("");
-  const m = useMutation({ mutationFn: () => call(`/api/tasks/${task.id}/dispute`, { note }), onSuccess: () => { toast.message("Dispute opened", { description: "An arbiter will decide." }); onDone(); }, onError: (e: Error) => toast.error("Couldn’t open the dispute", { description: e.message }) });
+  const isLive = task.mode === "live";
+  const m = useMutation({
+    mutationFn: async () => {
+      if (isLive) {
+        const account = await ensureWallet();
+        const txHash = await disputeOnChain({ chainKey, account, taskIdBytes32: taskIdToBytes32(task.id) });
+        return call(`/api/tasks/${task.id}/dispute`, { note, txHash, chainKey });
+      }
+      return call(`/api/tasks/${task.id}/dispute`, { note });
+    },
+    onSuccess: () => {
+      toast.message("Dispute opened", { description: "An arbiter can now review, while a valid zkTLS proof before deadline still settles." });
+      onDone();
+    },
+    onError: (e: Error) => toast.error("Couldn’t open the dispute", { description: e.message }),
+  });
+
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="Open a dispute" description="Freezes the escrow until an arbiter decides. Use it when you believe the source or the proof is wrong." footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="danger" loading={m.isPending} disabled={note.trim().length < 3} onClick={() => m.mutate()}>Open dispute</Button></>}>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Open a dispute"
+      description="Flags the escrow for arbiter review. Note: a valid Primus zkTLS proof before the deadline still settles the task on-chain."
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="danger" loading={m.isPending} disabled={note.trim().length < 3} onClick={() => m.mutate()}>
+            Open dispute
+          </Button>
+        </>
+      }
+    >
       <Field label="What is wrong?" hint="The arbiter and the other party will see this.">
         <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="The source reported stale numbers at the deadline…" />
       </Field>
@@ -418,15 +661,71 @@ function DisputeDialog({ open, onOpenChange, task, onDone }: { open: boolean; on
   );
 }
 
-function ResolveDialog({ open, onOpenChange, task, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; task: Task; onDone: () => void }) {
+function ResolveDialog({
+  open,
+  onOpenChange,
+  task,
+  ensureWallet,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  task: Task;
+  ensureWallet: () => Promise<Address>;
+  onDone: () => void;
+}) {
+  const { chainKey } = useApp();
   const [outcome, setOutcome] = useState<"release" | "refund">("release");
   const [note, setNote] = useState("");
-  const m = useMutation({ mutationFn: () => call(`/api/tasks/${task.id}/resolve`, { outcome, note }), onSuccess: () => { toast.success("Dispute resolved"); onDone(); }, onError: (e: Error) => toast.error("Couldn’t resolve", { description: e.message }) });
+  const isLive = task.mode === "live";
+  const m = useMutation({
+    mutationFn: async () => {
+      if (isLive) {
+        const account = await ensureWallet();
+        const txHash = await resolveOnChain({
+          chainKey,
+          account,
+          taskIdBytes32: taskIdToBytes32(task.id),
+          releaseToBeneficiary: outcome === "release",
+        });
+        return call(`/api/tasks/${task.id}/resolve`, { outcome, note, txHash, chainKey });
+      }
+      return call(`/api/tasks/${task.id}/resolve`, { outcome, note });
+    },
+    onSuccess: () => {
+      toast.success("Dispute resolved");
+      onDone();
+    },
+    onError: (e: Error) => toast.error("Couldn’t resolve", { description: e.message }),
+  });
+
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="Resolve the dispute" description="In Simulation you act as the arbiter. In Live, a designated arbiter address resolves on-chain." footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" loading={m.isPending} onClick={() => m.mutate()}>Resolve</Button></>}>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Resolve the dispute"
+      description={isLive ? `Calls resolve() on ${CHAINS[chainKey].name} using the designated arbiter wallet.` : "In Simulation you act as the arbiter. In Live, a designated arbiter address resolves on-chain."}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="primary" loading={m.isPending} onClick={() => m.mutate()}>
+            Resolve
+          </Button>
+        </>
+      }
+    >
       <div className="grid gap-4">
-        <RadioCards value={outcome} onValueChange={setOutcome} options={[{ value: "release", title: "Release to the worker", body: "The work counts. Funds go to the worker." }, { value: "refund", title: "Refund the payer", body: "The condition was not met. Funds go back." }]} />
-        <Field label="Note" optional><Textarea value={note} onChange={(e) => setNote(e.target.value)} className="min-h-[64px]" /></Field>
+        <RadioCards
+          value={outcome}
+          onValueChange={setOutcome}
+          options={[
+            { value: "release", title: "Release to the worker", body: "The work counts. Funds go to the worker." },
+            { value: "refund", title: "Refund the payer", body: "The condition was not met. Funds go back." },
+          ]}
+        />
+        <Field label="Note" optional>
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} className="min-h-[64px]" />
+        </Field>
       </div>
     </Modal>
   );
