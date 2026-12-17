@@ -1,11 +1,11 @@
 import "server-only";
 import { createPublicClient, decodeEventLog, http, parseAbi, type Address, type Hex } from "viem";
 import { base, baseSepolia } from "viem/chains";
-import { CHAINS, type SupportedChainKey } from "@/lib/chains";
+import { CHAINS, explorerTxUrl, type SupportedChainKey } from "@/lib/chains";
 import { taskIdToBytes32 } from "@/lib/domain/condition";
 import { DomainError } from "@/lib/domain/errors";
 
-const ESCROW_EVENTS_ABI = parseAbi([
+export const ESCROW_EVENTS_ABI = parseAbi([
   "event TaskCreated(bytes32 indexed id, address indexed payer, address indexed beneficiary, uint256 amount, uint64 deadline, address verifier)",
   "event TaskFunded(bytes32 indexed id, uint256 amount)",
   "event TaskSettled(bytes32 indexed id, address indexed beneficiary, uint256 amount, bytes32 attestationDigest)",
@@ -21,7 +21,7 @@ export type EscrowEventName =
   | "TaskDisputed"
   | "TaskResolved";
 
-function publicClientFor(chainKey: SupportedChainKey) {
+export function publicClientFor(chainKey: SupportedChainKey) {
   const cfg = CHAINS[chainKey];
   return createPublicClient({
     chain: chainKey === "base" ? base : baseSepolia,
@@ -32,13 +32,37 @@ function publicClientFor(chainKey: SupportedChainKey) {
 export interface VerifiedEscrowTx {
   txHash: Hex;
   chainKey: SupportedChainKey;
+  chainId: number;
   chainName: string;
   blockNumber: bigint;
   sender: Address;
   explorerUrl: string;
   resolvedReleased?: boolean;
+  attestationDigest?: Hex;
 }
 
+/**
+ * Verifies that the configured RPC endpoint actually serves the expected EVM chain ID
+ * (prevents silent Sepolia/Mainnet RPC misconfiguration).
+ */
+export async function assertRpcChainId(chainKey: SupportedChainKey): Promise<number> {
+  const cfg = CHAINS[chainKey];
+  const client = publicClientFor(chainKey);
+  const rpcChainId = await client.getChainId();
+  if (rpcChainId !== cfg.id) {
+    throw new DomainError(
+      "bad_request",
+      `RPC chain mismatch for ${cfg.name}: expected chain ID ${cfg.id}, but RPC returned ${rpcChainId}.`,
+      503,
+    );
+  }
+  return rpcChainId;
+}
+
+/**
+ * Verifies on-chain via RPC that `txHash` succeeded on `chainKey`, interacted with the
+ * configured `ProofPayEscrow` contract, and emitted `expectedEvent` for `taskId`.
+ */
 export async function verifyEscrowReceipt(params: {
   chainKey: SupportedChainKey;
   txHash: Hex;
@@ -54,7 +78,9 @@ export async function verifyEscrowReceipt(params: {
     );
   }
 
+  await assertRpcChainId(params.chainKey);
   const client = publicClientFor(params.chainKey);
+
   let receipt;
   try {
     receipt = await client.getTransactionReceipt({ hash: params.txHash });
@@ -75,6 +101,8 @@ export async function verifyEscrowReceipt(params: {
 
   let matched = false;
   let resolvedReleased: boolean | undefined;
+  let attestationDigest: Hex | undefined;
+
   for (const log of receipt.logs) {
     if (log.address.toLowerCase() !== escrowAddr) continue;
     try {
@@ -84,11 +112,14 @@ export async function verifyEscrowReceipt(params: {
         topics: log.topics,
       });
       if (decoded.eventName !== params.expectedEvent) continue;
-      const args = decoded.args as { id?: Hex; released?: boolean };
+      const args = decoded.args as { id?: Hex; released?: boolean; attestationDigest?: Hex };
       if (args.id?.toLowerCase() === expectedTaskBytes32) {
         matched = true;
         if (decoded.eventName === "TaskResolved") {
           resolvedReleased = Boolean(args.released);
+        }
+        if (decoded.eventName === "TaskSettled" && args.attestationDigest) {
+          attestationDigest = args.attestationDigest;
         }
         break;
       }
@@ -108,10 +139,12 @@ export async function verifyEscrowReceipt(params: {
   return {
     txHash: params.txHash,
     chainKey: params.chainKey,
+    chainId: cfg.id,
     chainName: cfg.name,
     blockNumber: receipt.blockNumber,
     sender: receipt.from,
-    explorerUrl: `${cfg.explorerUrl}/tx/${params.txHash}`,
+    explorerUrl: explorerTxUrl(params.chainKey, params.txHash),
     resolvedReleased,
+    attestationDigest,
   };
 }

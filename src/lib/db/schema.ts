@@ -29,10 +29,10 @@ export const tasks = pgTable(
     updatedAt: text("updated_at").notNull(),
     fundedAt: text("funded_at"),
     settledAt: text("settled_at"),
-    mode: text("mode").notNull().default("simulation"),
-    demo: boolean("demo").notNull().default(true),
+    mode: text("mode").notNull().default("live"),
+    demo: boolean("demo").notNull().default(false),
   },
-  (t) => [index("tasks_state_idx").on(t.state), index("tasks_worker_idx").on(t.workerId)],
+  (t) => [index("tasks_state_idx").on(t.state), index("tasks_worker_idx").on(t.workerId), index("tasks_mode_idx").on(t.mode)],
 );
 
 export const events = pgTable(
@@ -105,6 +105,38 @@ export const idempotency = pgTable("idempotency", {
   body: text("body").notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull(),
+  resetAt: bigint("reset_at", { mode: "number" }).notNull(),
+});
+
+export const indexerCheckpoints = pgTable("indexer_checkpoints", {
+  chainId: integer("chain_id").primaryKey(),
+  chainKey: text("chain_key").notNull(),
+  lastBlock: bigint("last_block", { mode: "number" }).notNull(),
+  lastBlockHash: text("last_block_hash"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const indexedLogs = pgTable(
+  "indexed_logs",
+  {
+    id: text("id").primaryKey(),
+    chainId: integer("chain_id").notNull(),
+    blockNumber: bigint("block_number", { mode: "number" }).notNull(),
+    blockHash: text("block_hash").notNull(),
+    txHash: text("tx_hash").notNull(),
+    logIndex: integer("log_index").notNull(),
+    eventName: text("event_name").notNull(),
+    taskIdHash: text("task_id_hash").notNull(),
+    taskId: text("task_id"),
+    applied: boolean("applied").notNull().default(false),
+    at: text("at").notNull(),
+  },
+  (t) => [index("indexed_logs_chain_block_idx").on(t.chainId, t.blockNumber)],
+);
 
 export const members = pgTable("members", {
   id: text("id").primaryKey(),
