@@ -40,6 +40,7 @@ contract ProofPayEscrowTest is Test {
         usdc.approve(address(escrow), type(uint256).max);
     }
 
+    // ------------------------------------------------------------ helpers
     function _create(uint64 deadline) internal {
         vm.prank(payer);
         escrow.createTask(ID, worker, AMOUNT, deadline, keccak256(bytes(URL)), keccak256(bytes(CONDS)), keccak256(bytes(PARAMS)), keccak256(bytes(DATA)));
@@ -74,6 +75,7 @@ contract ProofPayEscrowTest is Test {
         return _sign(_att(worker, uint64(block.timestamp)), attestorKey);
     }
 
+    // ------------------------------------------------------------ happy path
     function test_happyPath_settlesToBeneficiary() public {
         _funded();
         assertEq(usdc.balanceOf(address(escrow)), AMOUNT);
@@ -94,6 +96,7 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(other), 0);
     }
 
+    // ------------------------------------------------------------ replay
     function test_replay_secondTaskRejected() public {
         _funded();
         Attestation memory a = _good();
@@ -115,6 +118,7 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, a);
     }
 
+    // ------------------------------------------------------------ binding
     function test_wrongRecipient_reverts() public {
         _funded();
         Attestation memory a = _sign(_att(other, uint64(block.timestamp)), attestorKey);
@@ -158,6 +162,7 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, a);
     }
 
+    // ------------------------------------------------------------ signature
     function test_unregisteredAttestor_reverts() public {
         _funded();
         Attestation memory a = _sign(_att(worker, uint64(block.timestamp)), rogueKey);
@@ -181,6 +186,7 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, a);
     }
 
+    // ------------------------------------------------------------ time
     function test_afterDeadline_settleReverts() public {
         uint64 dl = _funded();
         vm.warp(dl + 1);
@@ -211,6 +217,7 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(worker), AMOUNT);
     }
 
+    // ------------------------------------------------------------ refund
     function test_refund_afterDeadline() public {
         uint64 dl = _funded();
         vm.warp(dl + 1);
@@ -244,6 +251,7 @@ contract ProofPayEscrowTest is Test {
         escrow.refund(ID);
     }
 
+    // ------------------------------------------------------------ dispute & hardening
     function test_dispute_resolveRelease() public {
         _funded();
         vm.prank(worker);
@@ -262,6 +270,7 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(payer), 100_000e6);
     }
 
+    /// Audit Fix #2: A malicious payer cannot front-run a valid zkTLS proof with a unilateral dispute.
     function test_dispute_stillAllowsValidProofBeforeDeadline() public {
         _funded();
         vm.prank(payer);
@@ -271,15 +280,19 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(address(escrow)), 0);
     }
 
+    /// Audit Fix #1: Swapping the global verifier cannot rug or brick already-created escrows.
     function test_verifierSnapshot_blocksMidFlightVerifierSwap() public {
         _funded();
         SignatureVerifier maliciousVerifier = new SignatureVerifier(vm.addr(rogueKey));
         vm.prank(admin);
         escrow.setVerifier(IPrimusZKTLS(address(maliciousVerifier)));
+
+        // Existing task still verifies against its creation-time verifier snapshot.
         escrow.settle(ID, _good());
         assertEq(usdc.balanceOf(worker), AMOUNT);
     }
 
+    /// Audit Fix #4: Ownable2Step prevents accidental single-tx ownership loss.
     function test_ownable2Step_requiresAcceptance() public {
         vm.prank(admin);
         escrow.transferOwnership(other);
@@ -305,6 +318,7 @@ contract ProofPayEscrowTest is Test {
         escrow.resolve(ID, false);
     }
 
+    // ------------------------------------------------------------ audit-driven additions
     uint256 constant SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
 
     function test_malleatedSignature_cannotReplay() public {
@@ -331,6 +345,7 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(id2, b);
     }
 
+    /// Audit Fix #3: splitStale() credits pull-payment balances so a USDC-blacklisted party cannot DoS the other.
     function test_splitStale_pullPaymentAndClaim() public {
         _funded();
         vm.prank(payer);
@@ -379,6 +394,7 @@ contract ProofPayEscrowTest is Test {
         vm.stopPrank();
     }
 
+    // ------------------------------------------------------------ access control and setup
     function test_fund_onlyPayer_andOnlyOnce() public {
         _create(uint64(block.timestamp + 1 days));
         vm.prank(other);
@@ -424,6 +440,7 @@ contract ProofPayEscrowTest is Test {
         assertEq(usdc.balanceOf(payer), 100_000e6);
     }
 
+    // ------------------------------------------------------------ fuzz
     function testFuzz_escrowBalanceMatchesOpenTasks(uint128 amount) public {
         amount = uint128(bound(amount, 1, 100_000e6));
         vm.prank(payer);
@@ -434,5 +451,113 @@ contract ProofPayEscrowTest is Test {
         escrow.settle(ID, _good());
         assertEq(usdc.balanceOf(address(escrow)), 0);
         assertEq(usdc.balanceOf(worker), amount);
+    }
+
+    // ------------------------------------------------------------ staged exposure caps & boundaries
+    function test_exposureCaps_onlyOwner() public {
+        vm.prank(other);
+        vm.expectRevert();
+        escrow.setExposureCaps(5_000e6, 20_000e6);
+    }
+
+    function test_exposureCaps_rejectPerTaskOverCap() public {
+        vm.prank(admin);
+        escrow.setExposureCaps(1_000e6, 10_000e6);
+        vm.prank(payer);
+        vm.expectRevert(abi.encodeWithSelector(ProofPayEscrow.ExposureCapExceeded.selector, "task"));
+        escrow.createTask(
+            keccak256("tsk_over_cap"),
+            worker,
+            AMOUNT,
+            uint64(block.timestamp + 7 days),
+            keccak256(bytes(URL)),
+            keccak256(bytes(CONDS)),
+            keccak256(bytes(PARAMS)),
+            keccak256(bytes(DATA))
+        );
+    }
+
+    function test_exposureCaps_totalCapEnforcedAndReleasedOnSettle() public {
+        vm.prank(admin);
+        escrow.setExposureCaps(5_000e6, AMOUNT);
+        _funded();
+        assertEq(escrow.activeEscrowTotal(), AMOUNT);
+
+        bytes32 id2 = keccak256("tsk_cap_2");
+        vm.prank(payer);
+        escrow.createTask(
+            id2,
+            worker,
+            1e6,
+            uint64(block.timestamp + 7 days),
+            keccak256(bytes(URL)),
+            keccak256(bytes(CONDS)),
+            keccak256(bytes(PARAMS)),
+            keccak256(bytes(DATA))
+        );
+        vm.prank(payer);
+        vm.expectRevert(abi.encodeWithSelector(ProofPayEscrow.ExposureCapExceeded.selector, "total"));
+        escrow.fund(id2);
+
+        // Once first task settles, activeEscrowTotal drops back to 0 and second task can fund.
+        escrow.settle(ID, _good());
+        assertEq(escrow.activeEscrowTotal(), 0);
+
+        vm.prank(payer);
+        escrow.fund(id2);
+        assertEq(escrow.activeEscrowTotal(), 1e6);
+    }
+
+    function test_timestampBoundary_exactFundedAtAndMaxSkewAccepted() public {
+        _funded();
+        uint64 maxAllowed = uint64(block.timestamp) + escrow.MAX_SKEW();
+        Attestation memory a = _sign(_att(worker, maxAllowed), attestorKey);
+        escrow.settle(ID, a);
+        assertEq(usdc.balanceOf(worker), AMOUNT);
+    }
+
+    function test_timestampBoundary_oneSecondPastMaxSkewReverts() public {
+        _funded();
+        uint64 tooFuture = uint64(block.timestamp) + escrow.MAX_SKEW() + 1;
+        Attestation memory a = _sign(_att(worker, tooFuture), attestorKey);
+        vm.expectRevert(ProofPayEscrow.OutsideWindow.selector);
+        escrow.settle(ID, a);
+    }
+
+    function test_timestampBoundary_millisecondPastMaxSkewReverts() public {
+        _funded();
+        uint64 tooFutureMs = (uint64(block.timestamp) + escrow.MAX_SKEW() + 1) * 1000;
+        Attestation memory a = _sign(_att(worker, tooFutureMs), attestorKey);
+        vm.expectRevert(ProofPayEscrow.OutsideWindow.selector);
+        escrow.settle(ID, a);
+    }
+
+    function test_replay_differentSignatureBytesSameContentRejected() public {
+        _funded();
+        Attestation memory a = _good();
+        escrow.settle(ID, a);
+
+        bytes32 id2 = keccak256("tsk_replay_sig_malleability");
+        vm.prank(payer);
+        escrow.createTask(
+            id2,
+            worker,
+            AMOUNT,
+            uint64(block.timestamp + 7 days),
+            keccak256(bytes(URL)),
+            keccak256(bytes(CONDS)),
+            keccak256(bytes(PARAMS)),
+            keccak256(bytes(DATA))
+        );
+        vm.prank(payer);
+        escrow.fund(id2);
+
+        // Even if signatures array differs, _contentDigest is signature-independent and rejects replay.
+        Attestation memory a2 = _good();
+        a2.signatures = new bytes[](2);
+        a2.signatures[0] = a.signatures[0];
+        a2.signatures[1] = a.signatures[0];
+        vm.expectRevert(ProofPayEscrow.Replayed.selector);
+        escrow.settle(id2, a2);
     }
 }

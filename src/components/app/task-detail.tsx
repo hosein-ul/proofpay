@@ -16,7 +16,7 @@ import { Field, NumberInput, Textarea, RadioCards, Switch } from "@/components/u
 import { Identicon } from "@/components/ui/identicon";
 import { TokenOnChain } from "@/components/ui/marks";
 import { Confirm, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal } from "@/components/ui/overlay";
-import { CHAINS } from "@/lib/chains";
+import { CHAINS, explorerAddressUrl, explorerTxUrl } from "@/lib/chains";
 import { conditionText, taskIdToBytes32, taskOnChainHashes } from "@/lib/domain/condition";
 import { PROOF_ERRORS } from "@/lib/domain/errors";
 import { isTerminal } from "@/lib/domain/state-machine";
@@ -193,6 +193,7 @@ export function TaskDetailView({ data }: { data: DetailData }) {
 
   return (
     <div className="grid gap-5">
+      {/* header */}
       <section className="relative overflow-hidden rounded-stage bg-raised shadow-raised">
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_120%_at_100%_0%,var(--light-quiet),transparent_60%)]" />
         <div className="relative grid gap-5 p-5 sm:p-6 lg:grid-cols-[1fr_auto] lg:items-start">
@@ -333,6 +334,7 @@ export function TaskDetailView({ data }: { data: DetailData }) {
                         <th className="pb-2 font-medium">Entry</th>
                         <th className="pb-2 font-medium">From → to</th>
                         <th className="pb-2 text-right font-medium">Amount</th>
+                        <th className="pb-2 pl-4 font-medium">Tx</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -342,6 +344,20 @@ export function TaskDetailView({ data }: { data: DetailData }) {
                           <td className="py-2.5 font-medium">{l.kind === "escrow_in" ? "Escrow in" : l.kind === "release" ? "Release" : l.kind === "refund" ? "Refund" : "Fee"}</td>
                           <td className="py-2.5 text-text-2">{l.debit} → {l.credit}</td>
                           <td className="num py-2.5 text-right">{l.kind === "escrow_in" ? "+" : "−"}{splitAmount(l.amount).whole}<span className="text-text-3">{splitAmount(l.amount).dec}</span></td>
+                          <td className="py-2.5 pl-4">
+                            {l.txHash ? (
+                              isLive ? (
+                                <a href={explorerTxUrl(chainKey, l.txHash)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-light-text hover:underline">
+                                  <Hash value={l.txHash} head={8} tail={6} />
+                                  <ExternalLink className="size-3" />
+                                </a>
+                              ) : (
+                                <Hash value={l.txHash} head={8} tail={6} />
+                              )
+                            ) : (
+                              <span className="text-text-3">—</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -357,7 +373,25 @@ export function TaskDetailView({ data }: { data: DetailData }) {
                   <div className="grid gap-1">
                     <h3 className="text-[14px] font-semibold">Settlement contract</h3>
                     <p className="text-[13.5px] text-text-2">
-                      {isLive ? `${activeChain.name} · Circle USDC (${activeChain.usdcAddress})` : "Simulation mode (no on-chain contract call)."}
+                      {isLive ? (
+                        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>{activeChain.name} (Chain ID {activeChain.id})</span>
+                          <span>·</span>
+                          <a href={explorerAddressUrl(chainKey, activeChain.usdcAddress)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-light-text hover:underline">
+                            Circle USDC <ExternalLink className="size-3" />
+                          </a>
+                          {activeChain.escrowAddress && (
+                            <>
+                              <span>·</span>
+                              <a href={explorerAddressUrl(chainKey, activeChain.escrowAddress)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-light-text hover:underline">
+                                ProofPayEscrow <ExternalLink className="size-3" />
+                              </a>
+                            </>
+                          )}
+                        </span>
+                      ) : (
+                        "Simulation sandbox (no on-chain contract call)."
+                      )}
                     </p>
                   </div>
                   {task.mode === "simulation" && (
@@ -518,7 +552,7 @@ function ProofDialog({
     mutationFn: async () => {
       if (live) {
         const account = await ensureWallet();
-        const attestation = await runPrimusAttestation(task.id);
+        const attestation = await runPrimusAttestation(task.id, chainKey);
         const txHash = await settleOnChain({
           chainKey,
           account,

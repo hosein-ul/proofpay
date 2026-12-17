@@ -1,39 +1,46 @@
-# Security review
+# Security Architecture & Disclosure Policy
 
-**Status: internally reviewed. Not independently audited.** This document is the author's own review (an AI-assisted code review with static analysis). It is not a substitute for an audit by an outside firm and must not be described as one. Testnet only: do not put real funds behind this code.
+This document describes ProofPay's security model across **Base Mainnet (8453)**, **Base Sepolia (84532)**, the **Simulation sandbox**, and the web application, and is transparent about what still requires an independent external audit.
 
-## Method
-- Static analysis: Slither 0.11.6 on `contracts/src` (excluding mocks, tests, deps).
-- Manual review of `ProofPayEscrow`, the verification path, the HTTP API, and the browser tools.
-- Each fix has a test; the contract fix was checked to fail before and pass after.
-- Checks run in CI-style commands: 34 Foundry tests (incl. a 256-run fuzz), 24 unit tests, 42 Playwright tests (flows + axe a11y) against a production build.
+---
 
-## Findings and status
+## 1. Smart Contract Security (`ProofPayEscrow.sol`)
 
-| # | Area | Severity (my rating) | Finding | Status |
-|---|---|---|---|---|
-| C1 | Contract | Medium | Replay key included the signature bytes. ECDSA signatures can be re-encoded (`s → n−s`), so one proof could pass as "new". | **Fixed.** Key is now a hash of the attested content only. Test `test_malleatedSignature_cannotReplay`. |
-| C2 | Contract | Medium | A disputed task could stay frozen forever if the arbiter never acted. | **Fixed.** `splitStale` splits 50/50 after 30 days. Tests added. |
-| C3 | Contract | Low | Zero-address inputs accepted for arbiter, verifier, token. Admin events not indexed. | **Fixed.** |
-| C4 | Contract | Low | Anyone can pick a task id first (id squatting) and block that id. | Accepted. Use an unpredictable id; the app does. |
-| C5 | Contract | Trust | The owner can swap the verifier instantly, and could then settle any funded task to its beneficiary. | **Accepted, documented.** Needs a timelock/multisig before any real use. |
-| C6 | Contract | Trust | A party can dispute a funded task, including just as a proof arrives. The arbiter decides. | **Accepted, documented.** Inherent to having disputes. |
-| C7 | Contract | Info | Primus' timestamp unit is not in the SDK typings. Values above 1e12 are treated as ms. | Open: verify against a real attestation (DECISIONS D6). |
-| W1 | API | High on a public deploy | `/api/mode` and `/api/demo/reset` were unauthenticated. | **Fixed.** In production they need `ADMIN_TOKEN` (reset can opt in with `PUBLIC_DEMO=1`, rate limited). |
-| W2 | API | Low | Admin token compared with `!==`. | **Fixed** (constant-time). |
-| W3 | API | Low | CSV export could carry spreadsheet formulas. | **Fixed.** |
-| W4 | API | Low | Rate limiting trusted a client-supplied `X-Forwarded-For`. | **Fixed:** edge-set headers preferred. |
-| W5 | API | Low | No request-body size cap; unbounded rate-limit map. | **Fixed** (64 KB cap, bounded map). |
-| W6 | Web | Medium | No security headers. | **Fixed:** CSP, HSTS, frame-ancestors none, nosniff, referrer and permissions policies. `script-src` still allows `'unsafe-inline'` (Next hydration, theme script): moving to nonces is open. |
-| W7 | Web | Info | Demo demo-secret: the Simulation attestor key is public by design and no longer in the client bundle. | Fixed/verified. |
+- **Non-custodial escrow:** Funds are held exclusively by `ProofPayEscrow` in canonical Circle USDC (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` on Base Mainnet; `0x036CbD53842c5426634e7929541eC2318f3dCF7e` on Base Sepolia). The owner cannot withdraw escrowed funds.
+- **Verifier snapshotting:** `Task.taskVerifier` is snapshotted at `createTask()`. Owner calls to `setVerifier()` only affect future tasks and cannot weaken or alter active escrows.
+- **Signature-independent replay protection:** `consumed[_contentDigest(att)]` hashes the attestation's recipient, request fields, data, conditions, timestamp, and `additionParams` without signature bytes, preventing replay across tasks or signature-malleability attacks.
+- **Cryptographic field binding:** `settle()` enforces exact equality on `recipient`, `urlHash`, `conditionsHash`, `additionParamsHash`, `dataHash`, and timestamp bounds (`fundedAt <= normalizedTs <= block.timestamp + 5 minutes`, normalizing millisecond timestamps `> 1e12` to seconds).
+- **Dispute front-running defense:** `settle()` remains callable while a task is `Disputed` prior to its deadline, preventing a malicious payer from stalling a valid zkTLS payout via a spurious dispute.
+- **Circle USDC blacklist protection:** If an arbiter does not resolve a dispute within `ARBITER_TIMEOUT` (30 days), `splitStale()` transitions the task to `Resolved` and credits pull-payment `claimable` balances rather than pushing both transfers in one transaction. Each party claims independently via `claim()`.
+- **Staged-rollout exposure caps:** Optional `maxTaskAmount` and `maxTotalEscrow` caps (0 = uncapped) limit new risk during initial Base Mainnet rollout without ever blocking `settle()`, `refund()`, `resolve()`, `splitStale()`, or `claim()`.
+- **2-step multisig ownership:** `Ownable2Step` requires explicit `acceptOwnership()` from the target Safe multisig, and `Deploy.s.sol` blocks Base Mainnet deployment without `MULTISIG_OWNER` (unless explicitly overridden) and forbids `MockUSDC` on chain ID `8453`.
 
-Slither reported no high or medium issues. Its low/informational items were the zero-checks (C3) and unindexed events (C3), and block-timestamp comparisons, which are intentional (deadlines).
+---
 
-## Not covered (needs an outside party)
-- Independent smart-contract audit and a formal review of the Primus verifier assumptions.
-- Penetration test of a deployed instance.
-- Real authentication: roles are still a view switch. The API has no user accounts, so **do not expose a Live deployment**.
-- Key management for deploys (use a hardware wallet or a managed signer; never commit keys).
+## 2. Web, API & Primus zkTLS Security
 
-## Reporting
-The contact address in `src/lib/config.ts` is a placeholder (`security@example.invalid`). Replace it before any public launch.
+- **EIP-191 wallet authentication (`src/lib/api/auth.ts`):** Live mutating endpoints enforce a verified EIP-191 signature login backed by stateless HMAC-SHA256 nonces (10-minute TTL) and an `HttpOnly; SameSite=Lax; Secure` session cookie (`pp_session`, 24-hour TTL). Production requires `SESSION_SECRET`.
+- **Database-backed rate limiting & idempotency:** Every mutating API route uses Postgres/PGlite-backed fixed-window rate limits (`rate_limits` table) and `Idempotency-Key` response caching (`idempotency` table) so protections hold across serverless instances.
+- **Secret isolation:** `PRIMUS_APP_SECRET` is strictly server-only (`src/lib/server/primus.ts`), never prefixed with `NEXT_PUBLIC_`, and never emitted in client responses or server logs. Server logs record only safe diagnostic metadata (task ID, template ID, truncated worker address, and condition/param hashes).
+- **Fail-loudly Live validation:** Requesting Live mode or signing a Primus attestation without `PRIMUS_APP_ID`, `PRIMUS_APP_SECRET`, `PRIMUS_TEMPLATE_ID`, `PRIMUS_ATTESTORS`, RPC URL, or the chain's escrow contract address fails loudly with HTTP 503 listing the exact missing variable names.
+- **On-chain truth & reorg resilience (`src/lib/server/indexer.ts`):** Database state does not rely solely on client-submitted receipts. The `viem` indexer verifies RPC chain IDs (`8453` / `84532`), waits for configurable confirmation depth (`INDEXER_CONFIRMATIONS`), detects block-hash reorgs with lookback rewind, deduplicates logs by `chainId:txHash:logIndex`, and reconciles Live ledger running balances strictly isolated from Simulation data.
+- **Strict nonce-based CSP (`src/proxy.ts`):** Every response carries a per-request cryptographic nonce in `Content-Security-Policy` (`script-src 'self' 'nonce-...' 'strict-dynamic'`), removing `'unsafe-inline'` from `script-src` while supporting Next.js 16 hydration (`x-nonce` attached to inline scripts in `src/app/layout.tsx`).
+- **Additional headers (`next.config.ts`):** `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and restrictive `Permissions-Policy`.
+
+---
+
+## 3. Known Limitations & Pending External Audit
+
+- **Independent external audit pending:** `ProofPayEscrow.sol`, `Deploy.s.sol`, and the Primus zkTLS verifier integration have been hardened and tested internally, **but have not yet been audited by an independent smart-contract security firm**.
+- **Primus attestation trust boundary:** A zkTLS attestation cryptographically proves that a specific HTTPS endpoint returned a response matching the committed rule at the attested timestamp; it does not guarantee the upstream API operator itself is honest.
+- **End-to-end Primus extension verification:** Live attestation generation via the Primus browser extension requires real Primus Developer Hub credentials and manual end-to-end execution on Base Sepolia before enabling uncapped Base Mainnet volume.
+
+---
+
+## 4. Reporting a Vulnerability
+
+If you discover a security vulnerability in ProofPay's contracts, zkTLS verification logic, or web API:
+
+1. **Do not** open a public GitHub issue or disclose exploit details publicly.
+2. Report privately via GitHub Security Advisories on `hosein-ul/proofpay` with reproduction steps, affected files/commit hash, and impact assessment.
+3. Please allow reasonable time for triage, patch verification, and coordinated disclosure before publishing details.

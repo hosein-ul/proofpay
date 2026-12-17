@@ -337,7 +337,7 @@ export async function seedDemo(opts: { onlyIfEmpty?: boolean } = {}) {
     at: iso(NOW - (i * 9 + 4) * HOUR),
   }));
   await trx.insert(schema.webhookDeliveries).values(deliveries);
-  await trx.insert(schema.settings).values([{ key: "mode", value: "simulation" }, { key: "workspace", value: "Northgate Growth" }]).onConflictDoNothing();
+  await trx.insert(schema.settings).values([{ key: "mode", value: "live" }, { key: "workspace", value: "Northgate Growth" }]).onConflictDoNothing();
   void SIM_ATTESTOR_ADDRESS;
   });
 }
