@@ -1,6 +1,6 @@
 import type { Hex } from "viem";
 import { getWalletSession } from "@/lib/api/auth";
-import { handle, json, parseBody } from "@/lib/api/http";
+import { handle, json, limit, parseBody } from "@/lib/api/http";
 import { OnChainTxSchema } from "@/lib/api/schemas";
 import { DomainError } from "@/lib/domain/errors";
 import { getTask } from "@/lib/server/repo";
@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request, ctx: RouteContext<"/api/tasks/[id]/refund">) {
   return handle(async () => {
     const { id } = await ctx.params;
+    await limit(req, `refund:${id}`, 15);
     const body = await parseBody(req, OnChainTxSchema);
     const existing = await getTask(id);
     const session = getWalletSession(req);

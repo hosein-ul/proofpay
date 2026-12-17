@@ -2,6 +2,8 @@ import type { Hex } from "viem";
 import { getWalletSession } from "@/lib/api/auth";
 import { handle, json, limit, parseBody } from "@/lib/api/http";
 import { SubmitProofSchema } from "@/lib/api/schemas";
+import { DomainError } from "@/lib/domain/errors";
+import { getTask } from "@/lib/server/repo";
 import { submitProof, withIdempotency } from "@/lib/server/service";
 
 export const dynamic = "force-dynamic";
@@ -9,9 +11,13 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request, ctx: RouteContext<"/api/tasks/[id]/proof">) {
   return handle(async () => {
     const { id } = await ctx.params;
-    limit(req, `proof:${id}`, 10);
+    await limit(req, `proof:${id}`, 10);
     const body = await parseBody(req, SubmitProofSchema);
+    const existing = await getTask(id);
     const session = getWalletSession(req);
+    if (existing?.mode === "live" && !session) {
+      throw new DomainError("unauthorized", "Sign in with your wallet to submit a live zkTLS proof.", 401);
+    }
     const actorName = session
       ? `${session.address.slice(0, 6)}…${session.address.slice(-4)}`
       : (body.actor ?? "Worker");

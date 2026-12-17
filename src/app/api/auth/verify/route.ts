@@ -14,7 +14,7 @@ const VerifySchema = z.object({
 
 export async function POST(req: Request) {
   return handle(async () => {
-    limit(req, "auth:verify", 20);
+    await limit(req, "auth:verify", 20);
     const body = await parseBody(req, VerifySchema);
     const { session, cookieValue } = await verifyWalletLogin({
       address: body.address as Address,
