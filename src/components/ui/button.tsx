@@ -7,24 +7,25 @@ import { forwardRef } from "react";
 import { cn } from "@/lib/utils";
 
 export const buttonStyles = cva(
-  "relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium select-none outline-offset-2 transition-[transform,box-shadow,background-color,color] duration-[160ms] ease-[cubic-bezier(.16,1,.3,1)] active:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-busy:pointer-events-none",
+  "relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium select-none transition-[transform,box-shadow,filter] duration-200 ease-[cubic-bezier(.22,1,.36,1)] active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
         primary:
-          "bg-[linear-gradient(180deg,var(--light-hi),var(--light))] text-on-light shadow-[0_1px_0_rgb(255_255_255/.6)_inset,0_0_0_1px_rgb(160_100_0/.28),0_10px_26px_-10px_var(--light-glow)] hover:shadow-[0_1px_0_rgb(255_255_255/.6)_inset,0_0_0_1px_rgb(160_100_0/.4),0_14px_34px_-8px_var(--light-glow)] font-semibold",
-        secondary: "bg-raised text-text shadow-rest hover:shadow-[0_1px_0_var(--top)_inset,0_0_0_1px_color-mix(in_oklab,var(--light)_55%,var(--line-strong))] hover:bg-lift",
-        ghost: "text-text-2 hover:bg-lift hover:text-text",
-        danger: "bg-bad-quiet text-bad shadow-[0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)] hover:shadow-[0_0_0_1px_var(--bad)]",
+          "bg-[linear-gradient(180deg,rgba(255,118,56,0.96)_0%,rgba(253,76,0,0.94)_55%,rgba(212,56,0,0.96)_100%)] text-white font-semibold backdrop-blur-md shadow-[inset_0_1.5px_0_rgba(255,255,255,0.48),inset_0_-1px_0_rgba(90,16,0,0.38),0_0_0_0.5px_rgba(255,130,74,0.6),0_14px_32px_-10px_var(--light-glow)] hover:brightness-105 hover:-translate-y-0.5",
+        secondary:
+          "bg-[var(--lg-fill-strong)] text-text backdrop-blur-2xl shadow-[inset_0_1px_0_var(--lg-rim-top),inset_0_-1px_0_var(--lg-rim-bot),0_0_0_0.5px_var(--lg-border),0_8px_24px_-10px_rgba(0,0,0,0.22)] hover:-translate-y-0.5 hover:shadow-[inset_0_1px_0_var(--lg-rim-top),0_0_0_0.5px_rgba(253,76,0,0.45)]",
+        ghost: "text-text-2 hover:bg-lift/60 hover:text-text",
+        danger: "bg-bad-quiet text-bad shadow-[0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]",
         link: "text-light-text underline-offset-4 hover:underline h-auto px-0",
       },
       size: {
-        md: "h-10 rounded-control px-4 text-[14px]",
-        sm: "h-[34px] rounded-control px-3 text-[13px]",
-        xs: "h-7 rounded-[6px] px-2.5 text-[12px]",
-        lg: "h-12 rounded-control px-6 text-[15px]",
-        icon: "h-9 w-9 rounded-control",
-        "icon-sm": "h-7 w-7 rounded-[6px]",
+        md: "h-10 px-5 text-[14px]",
+        sm: "h-9 px-4 text-[13px]",
+        xs: "h-7 px-3 text-[12px]",
+        lg: "h-12 px-7 text-[15px]",
+        icon: "h-9 w-9",
+        "icon-sm": "h-7 w-7",
       },
     },
     defaultVariants: { variant: "secondary", size: "md" },
@@ -42,15 +43,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 ) {
   const Comp = asChild ? Slot.Root : "button";
   return (
-    <Comp ref={ref} className={cn(buttonStyles({ variant, size }), className)} disabled={disabled || loading} aria-busy={loading || undefined} {...props}>
-      {asChild ? (
-        children
-      ) : (
-        <>
-          {loading && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
-          {children}
-        </>
-      )}
+    <Comp ref={ref} className={cn(buttonStyles({ variant, size }), className)} disabled={disabled || loading} {...props}>
+      {asChild ? children : <>{loading && <LoaderCircle className="size-4 animate-spin" aria-hidden />}{children}</>}
     </Comp>
   );
 });

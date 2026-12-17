@@ -1,157 +1,158 @@
-/* ProofPay — Descent tokens. Source of truth: .design/direction.md
-   Three layers: primitives (--navy-*), semantic roles (--ground…), component tokens (--btn-h…).
-   Components never reference primitives. Light is the default; dark is a designed equal. */
+/* ProofPay × Primus Labs — Apple iOS 26 Liquid Glass Tokens
+   Primus Palette: Obsidian #0B0B0C/#101010 · Vermilion #FD4C00 · Warm Sand #F4EEE4/#EFE4D2 */
 
 :root {
-  /* motion */
   --dur-1: 90ms;
-  --dur-2: 160ms;
-  --dur-3: 240ms;
-  --dur-4: 400ms;
-  --dur-5: 700ms;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-2: 180ms;
+  --dur-3: 280ms;
+  --dur-4: 420ms;
+  --dur-5: 720ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-snap: cubic-bezier(0.2, 0, 0, 1);
 
-  /* shape */
-  --radius-chip: 6px;
-  --radius-control: 8px;
-  --radius-panel: 14px;
-  --radius-stage: 22px;
+  --radius-chip: 9999px;
+  --radius-control: 9999px;
+  --radius-panel: 20px;
+  --radius-stage: 28px;
 
-  /* sizes */
   --control-h: 40px;
-  --control-h-sm: 34px;
+  --control-h-sm: 36px;
   --row-h: 40px;
   --header-h: 64px;
   --sidebar-w: 232px;
   --sidebar-w-collapsed: 64px;
 
-  /* light (default) */
-  --ground: #edf1f8;
+  --ground: #f4eee4;
   --raised: #ffffff;
-  --sunk: #e3e9f4;
-  --lift: #f6f8fc;
-  --line: rgb(10 21 48 / 0.11);
-  --line-strong: rgb(10 21 48 / 0.22);
-  --text: #0a1530;
-  --text-2: #41506e;
-  --text-3: #5a6782;
-  --light: #e39a16;
-  --light-hi: #ffd98a;
-  --light-text: #8f5200;
-  --on-light: #1b1405;
-  --light-quiet: rgb(227 154 22 / 0.14);
-  --light-glow: rgb(227 154 22 / 0.32);
-  --ok: #0b7050;
-  --ok-quiet: #ddf3ea;
-  --warn: #9a5b05;
-  --warn-quiet: #fbeed2;
-  --bad: #b8362d;
-  --bad-quiet: #fbe4e1;
-  --info: #2d56c9;
-  --info-quiet: #e3eafb;
-  --focus: #e39a16;
-  --overlay: rgb(7 14 30 / 0.5);
-  --top: rgb(255 255 255 / 0.9);
-  --ink-band: #0a1326;
-  --ink-band-2: #0f1a33;
-  --ink-band-text: #ebf0ff;
-  --ink-band-text-2: #a2b2d4;
-  --ink-band-line: rgb(170 196 255 / 0.12);
+  --sunk: #ebe2d3;
+  --lift: #faf6ef;
+  --line: rgb(16 16 16 / 0.1);
+  --line-strong: rgb(16 16 16 / 0.16);
+  --text: #101010;
+  --text-2: #4b463f;
+  --text-3: #7c7469;
 
-  /* plates (computed stack) */
+  --light: #fd4c00;
+  --light-hi: #ff7c42;
+  --light-text: #c93700;
+  --on-light: #ffffff;
+  --light-quiet: rgb(253 76 0 / 0.12);
+  --light-glow: rgb(253 76 0 / 0.48);
+
+  --ok: #008a34;
+  --ok-quiet: rgb(0 138 52 / 0.12);
+  --warn: #b45309;
+  --warn-quiet: rgb(217 119 6 / 0.14);
+  --bad: #c9302c;
+  --bad-quiet: rgb(201 48 44 / 0.12);
+  --info: #2563eb;
+  --info-quiet: rgb(37 99 235 / 0.12);
+  --focus: #fd4c00;
+  --overlay: rgb(16 16 16 / 0.56);
+  --top: rgb(255 255 255 / 0.94);
+  --ink-band: #0d0c0c;
+  --ink-band-2: #161515;
+  --ink-band-text: #f7f4ef;
+  --ink-band-text-2: #aea69b;
+  --ink-band-line: rgb(255 255 255 / 0.14);
+
+  --lg-fill: linear-gradient(155deg, rgb(255 255 255 / 0.68) 0%, rgb(255 251 245 / 0.42) 52%, rgb(255 255 255 / 0.56) 100%);
+  --lg-fill-strong: linear-gradient(155deg, rgb(255 255 255 / 0.84) 0%, rgb(255 250 244 / 0.58) 100%);
+  --lg-dock: rgb(255 252 248 / 0.58);
+  --lg-border: rgb(16 16 16 / 0.1);
+  --lg-rim-top: rgb(255 255 255 / 0.95);
+  --lg-rim-side: rgb(255 255 255 / 0.55);
+  --lg-rim-bot: rgb(16 16 16 / 0.08);
+  --lg-shadow: inset 0 1px 0 var(--lg-rim-top), inset 1px 0 0 var(--lg-rim-side), inset 0 -1px 0 var(--lg-rim-bot), 0 0 0 0.5px var(--lg-border), 0 24px 56px -22px rgb(16 16 16 / 0.18), 0 4px 14px -4px rgb(16 16 16 / 0.07);
+  --lg-shadow-dock: inset 0 1px 0 var(--lg-rim-top), inset 0 -1px 0 var(--lg-rim-bot), 0 0 0 0.5px rgb(16 16 16 / 0.12), 0 18px 42px -14px rgb(16 16 16 / 0.22);
+
   --slab-top: #ffffff;
-  --slab-top-2: #f1f4fa;
-  --slab-l: #d7dfee;
-  --slab-r: #bfcbe2;
-
+  --slab-top-2: #f4eee4;
+  --slab-l: #dfd3c0;
+  --slab-r: #c7b89f;
   --shadow-rest: 0 1px 0 var(--top) inset, 0 0 0 1px var(--line);
-  --shadow-raised: 0 1px 0 var(--top) inset, 0 0 0 1px var(--line), 0 1px 2px rgb(10 21 48 / 0.05), 0 14px 34px -14px rgb(10 21 48 / 0.18);
-  --shadow-float: 0 1px 0 var(--top) inset, 0 0 0 1px var(--line-strong), 0 24px 60px -18px rgb(10 21 48 / 0.35);
+  --shadow-raised: var(--lg-shadow);
+  --shadow-float: var(--lg-shadow-dock);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ground: #0a1326;
-    --raised: #0f1a33;
-    --sunk: #070e1e;
-    --lift: #13223f;
-    --line: rgb(170 196 255 / 0.11);
-    --line-strong: rgb(170 196 255 / 0.2);
-    --text: #ebf0ff;
-    --text-2: #a2b2d4;
-    --text-3: #788bb4;
-    --light: #ffe3a6;
-    --light-hi: #fff8e6;
-    --light-text: #ffe3a6;
-    --on-light: #1b1405;
-    --light-quiet: rgb(255 227 166 / 0.12);
-    --light-glow: rgb(255 205 110 / 0.42);
-    --ok: #5fe1b0;
-    --ok-quiet: rgb(95 225 176 / 0.12);
-    --warn: #f7bc5e;
-    --warn-quiet: rgb(247 188 94 / 0.13);
-    --bad: #ff8f86;
-    --bad-quiet: rgb(255 143 134 / 0.13);
-    --info: #86a9ff;
-    --info-quiet: rgb(134 169 255 / 0.13);
-    --focus: #ffe3a6;
-    --overlay: rgb(3 7 16 / 0.62);
-    --top: rgb(255 255 255 / 0.07);
-    --ink-band: #070e1e;
-    --ink-band-2: #0a1326;
-    --slab-top: #1b3158;
-    --slab-top-2: #152747;
-    --slab-l: #0f1e3a;
-    --slab-r: #0a1630;
-    --shadow-raised: 0 1px 0 var(--top) inset, 0 0 0 1px var(--line), 0 30px 60px -28px rgb(0 0 0 / 0.7);
-    --shadow-float: 0 1px 0 var(--top) inset, 0 0 0 1px var(--line-strong), 0 30px 70px -20px rgb(0 0 0 / 0.8);
+    --ground: #0b0b0c;
+    --raised: #141313;
+    --sunk: #100f10;
+    --lift: #1d1b1b;
+    --line: rgb(255 255 255 / 0.12);
+    --line-strong: rgb(255 255 255 / 0.2);
+    --text: #f7f4ef;
+    --text-2: #aea69b;
+    --text-3: #756e65;
+    --light: #fd4c00;
+    --light-hi: #ff7c42;
+    --light-text: #ff864c;
+    --on-light: #ffffff;
+    --light-quiet: rgb(253 76 0 / 0.16);
+    --light-glow: rgb(253 76 0 / 0.55);
+    --ok: #2be377;
+    --ok-quiet: rgb(43 227 119 / 0.13);
+    --bad: #ff6961;
+    --bad-quiet: rgb(255 105 97 / 0.14);
+    --top: rgb(255 255 255 / 0.34);
+
+    --lg-fill: linear-gradient(155deg, rgb(255 255 255 / 0.11) 0%, rgb(255 255 255 / 0.035) 52%, rgb(255 255 255 / 0.065) 100%);
+    --lg-fill-strong: linear-gradient(155deg, rgb(255 255 255 / 0.16) 0%, rgb(255 255 255 / 0.05) 100%);
+    --lg-dock: rgb(20 19 20 / 0.52);
+    --lg-border: rgb(255 255 255 / 0.14);
+    --lg-rim-top: rgb(255 255 255 / 0.34);
+    --lg-rim-side: rgb(255 255 255 / 0.14);
+    --lg-rim-bot: rgb(255 255 255 / 0.05);
+    --lg-shadow: inset 0 1px 0 var(--lg-rim-top), inset 1px 0 0 var(--lg-rim-side), inset 0 -1px 0 var(--lg-rim-bot), 0 0 0 0.5px var(--lg-border), 0 32px 72px -24px rgb(0 0 0 / 0.85), 0 6px 18px -6px rgb(0 0 0 / 0.55);
+    --lg-shadow-dock: inset 0 1px 0 var(--lg-rim-top), inset 0 -1px 0 var(--lg-rim-bot), 0 0 0 0.5px rgb(255 255 255 / 0.16), 0 20px 50px -12px rgb(0 0 0 / 0.8);
+
+    --slab-top: #262320;
+    --slab-top-2: #1f1d1a;
+    --slab-l: #1a1816;
+    --slab-r: #121110;
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --ground: #0a1326;
-  --raised: #0f1a33;
-  --sunk: #070e1e;
-  --lift: #13223f;
-  --line: rgb(170 196 255 / 0.11);
-  --line-strong: rgb(170 196 255 / 0.2);
-  --text: #ebf0ff;
-  --text-2: #a2b2d4;
-  --text-3: #788bb4;
-  --light: #ffe3a6;
-  --light-hi: #fff8e6;
-  --light-text: #ffe3a6;
-  --on-light: #1b1405;
-  --light-quiet: rgb(255 227 166 / 0.12);
-  --light-glow: rgb(255 205 110 / 0.42);
-  --ok: #5fe1b0;
-  --ok-quiet: rgb(95 225 176 / 0.12);
-  --warn: #f7bc5e;
-  --warn-quiet: rgb(247 188 94 / 0.13);
-  --bad: #ff8f86;
-  --bad-quiet: rgb(255 143 134 / 0.13);
-  --info: #86a9ff;
-  --info-quiet: rgb(134 169 255 / 0.13);
-  --focus: #ffe3a6;
-  --overlay: rgb(3 7 16 / 0.62);
-  --top: rgb(255 255 255 / 0.07);
-  --ink-band: #070e1e;
-  --ink-band-2: #0a1326;
-  --slab-top: #1b3158;
-  --slab-top-2: #152747;
-  --slab-l: #0f1e3a;
-  --slab-r: #0a1630;
-  --shadow-raised: 0 1px 0 var(--top) inset, 0 0 0 1px var(--line), 0 30px 60px -28px rgb(0 0 0 / 0.7);
-  --shadow-float: 0 1px 0 var(--top) inset, 0 0 0 1px var(--line-strong), 0 30px 70px -20px rgb(0 0 0 / 0.8);
-  color-scheme: dark;
-}
+  --ground: #0b0b0c;
+  --raised: #141313;
+  --sunk: #100f10;
+  --lift: #1d1b1b;
+  --line: rgb(255 255 255 / 0.12);
+  --line-strong: rgb(255 255 255 / 0.2);
+  --text: #f7f4ef;
+  --text-2: #aea69b;
+  --text-3: #756e65;
+  --light: #fd4c00;
+  --light-hi: #ff7c42;
+  --light-text: #ff864c;
+  --on-light: #ffffff;
+  --light-quiet: rgb(253 76 0 / 0.16);
+  --light-glow: rgb(253 76 0 / 0.55);
+  --ok: #2be377;
+  --ok-quiet: rgb(43 227 119 / 0.13);
+  --bad: #ff6961;
+  --bad-quiet: rgb(255 105 97 / 0.14);
+  --top: rgb(255 255 255 / 0.34);
 
-/* Density: the app can switch rows between comfortable and compact. */
-:root[data-density="compact"] {
-  --row-h: 32px;
-  --control-h: 34px;
+  --lg-fill: linear-gradient(155deg, rgb(255 255 255 / 0.11) 0%, rgb(255 255 255 / 0.035) 52%, rgb(255 255 255 / 0.065) 100%);
+  --lg-fill-strong: linear-gradient(155deg, rgb(255 255 255 / 0.16) 0%, rgb(255 255 255 / 0.05) 100%);
+  --lg-dock: rgb(20 19 20 / 0.52);
+  --lg-border: rgb(255 255 255 / 0.14);
+  --lg-rim-top: rgb(255 255 255 / 0.34);
+  --lg-rim-side: rgb(255 255 255 / 0.14);
+  --lg-rim-bot: rgb(255 255 255 / 0.05);
+  --lg-shadow: inset 0 1px 0 var(--lg-rim-top), inset 1px 0 0 var(--lg-rim-side), inset 0 -1px 0 var(--lg-rim-bot), 0 0 0 0.5px var(--lg-border), 0 32px 72px -24px rgb(0 0 0 / 0.85), 0 6px 18px -6px rgb(0 0 0 / 0.55);
+  --lg-shadow-dock: inset 0 1px 0 var(--lg-rim-top), inset 0 -1px 0 var(--lg-rim-bot), 0 0 0 0.5px rgb(255 255 255 / 0.16), 0 20px 50px -12px rgb(0 0 0 / 0.8);
+
+  --slab-top: #262320;
+  --slab-top-2: #1f1d1a;
+  --slab-l: #1a1816;
+  --slab-r: #121110;
+  color-scheme: dark;
 }
