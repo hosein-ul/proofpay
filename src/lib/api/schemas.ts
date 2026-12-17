@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const OpSchema = z.enum([">=", ">", "<=", "<", "=", "!="]);
+export const ChainKeySchema = z.enum(["base", "base-sepolia"]);
+export const TxHashSchema = z.string().regex(/^0x[a-fA-F0-9]{64}$/, "Invalid transaction hash.");
 
 export const ConditionSchema = z.object({
   sourceId: z.string().min(1),
@@ -25,16 +27,32 @@ export const CreateTaskSchema = z.object({
 });
 export type CreateTaskBody = z.infer<typeof CreateTaskSchema>;
 
-export const SubmitProofSchema = z.object({
-  /** Simulation: the value the demo source reports for the rule's metric. Live: ignored; the SDK fetches it. */
-  value: z.number().finite().optional(),
-  actor: z.string().max(80).optional(),
-  /** Live: the attestation object returned by the Primus browser SDK (`startAttestation`). Shape checked in the provider. */
-  attestation: z.record(z.string(), z.unknown()).optional(),
+export const OnChainTxSchema = z.object({
+  txHash: TxHashSchema.optional(),
+  chainKey: ChainKeySchema.optional(),
 });
 
-export const DisputeSchema = z.object({ note: z.string().trim().min(3, "Say what is wrong.").max(500) });
-export const ResolveSchema = z.object({ outcome: z.enum(["release", "refund"]), note: z.string().trim().max(500).default("") });
+export const SubmitProofSchema = z.object({
+  value: z.number().finite().optional(),
+  actor: z.string().max(80).optional(),
+  attestation: z.record(z.string(), z.unknown()).optional(),
+  txHash: TxHashSchema.optional(),
+  chainKey: ChainKeySchema.optional(),
+});
+
+export const DisputeSchema = z.object({
+  note: z.string().trim().min(3, "Say what is wrong.").max(500),
+  txHash: TxHashSchema.optional(),
+  chainKey: ChainKeySchema.optional(),
+});
+
+export const ResolveSchema = z.object({
+  outcome: z.enum(["release", "refund"]),
+  note: z.string().trim().max(500).default(""),
+  txHash: TxHashSchema.optional(),
+  chainKey: ChainKeySchema.optional(),
+});
+
 export const ExpireSchema = z.object({ force: z.boolean().optional() });
 export const ModeSchema = z.object({ mode: z.enum(["simulation", "live"]) });
 
@@ -43,6 +61,5 @@ export const AccessRequestSchema = z.object({
   company: z.string().trim().min(2, "Tell us the company.").max(120),
   useCase: z.string().trim().min(10, "A sentence or two helps us route this.").max(1000),
   volume: z.enum(["<10k", "10k-100k", "100k-1m", ">1m", "unsure"]),
-  /** honeypot: real people never fill this */
   website: z.string().max(500).optional().default(""),
 });
